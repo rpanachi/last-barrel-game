@@ -1,0 +1,643 @@
+/* Last Barrel — browser glue: main loop, camera, input, HUD, shop, tower panel, menus, save/share. */
+(function () {
+  'use strict';
+  const W = globalThis.WL, R = W.Render, Sfx = W.Sfx;
+  const $ = (id) => document.getElementById(id);
+  const LS_SAVE = 'lastbarrel.save.v' + W.SAVE_V, LS_PREF = 'lastbarrel.prefs.v1';
+  const STEP = 1 / 60;
+  const MODES = ['First', 'Last', 'Strong', 'Weak', 'Near'];
+  const MODE_TIPS = ['Furthest along the road', 'Closest to the gate', 'Most health', 'Least health', 'Nearest to the tower'];
+  const canvas = $('game'), ctx = canvas.getContext('2d');
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+  const G = {
+    state: null, started: false, paused: false, wasPaused: false, speed: 1, auto: false, autoT: 0, acc: 0,
+    placing: null, sel: null, hover: null, modal: null, overShown: false,
+    view: { x: 0, y: 0, z: 1 }, dpr: 1, cw: 1, ch: 1, minZ: 1, fit: true,
+  };
+  W.G = G; // handy in the console
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* storage unavailable */ } },
+  };
+  const randSeed = () => ((Math.random() * 2147483646) | 0) + 1;
+
+  function fmt(n) {
+    n = Math.floor(n);
+    if (n < 100000) return n.toLocaleString('en-US');
+    const u = ['k', 'M', 'B', 'T', 'Qa', 'Qi'];
+    let i = -1;
+    while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+    return n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0) + u[i];
+  }
+  const f1 = (v) => (v < 100 ? String(Math.round(v * 10) / 10) : fmt(v));
+  function clock(sec) {
+    sec = Math.floor(sec);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + 'h ' : '') + m + 'm ' + String(s).padStart(2, '0') + 's';
+  }
+
+  /* ------------------------------------------------------------ toast */
+  let toastT = 0;
+  function toast(msg, bad) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = 'show' + (bad ? ' bad' : '');
+    clearTimeout(toastT);
+    toastT = setTimeout(() => { el.className = bad ? 'bad' : ''; }, 2800);
+  }
+
+  /* ----------------------------------------------------------- camera */
+  function clampView() {
+    const v = G.view, vw = G.cw / v.z, vh = G.ch / v.z;
+    v.x = vw >= W.WORLD_W ? (W.WORLD_W - vw) / 2 : clamp(v.x, 0, W.WORLD_W - vw);
+    v.y = vh >= W.WORLD_H ? (W.WORLD_H - vh) / 2 : clamp(v.y, 0, W.WORLD_H - vh);
+  }
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    G.dpr = Math.min(2, window.devicePixelRatio || 1);
+    G.cw = Math.max(1, r.width); G.ch = Math.max(1, r.height);
+    canvas.width = Math.round(G.cw * G.dpr); canvas.height = Math.round(G.ch * G.dpr);
+    G.minZ = Math.min(G.cw / W.WORLD_W, G.ch / W.WORLD_H);
+    if (G.fit || G.view.z < G.minZ) G.view.z = G.minZ;
+    clampView();
+  }
+  function zoomAt(px, py, f) {
+    const v = G.view, wx = px / v.z + v.x, wy = py / v.z + v.y;
+    v.z = clamp(v.z * f, G.minZ, 3);
+    v.x = wx - px / v.z; v.y = wy - py / v.z;
+    G.fit = v.z <= G.minZ * 1.001;
+    clampView();
+  }
+  function toWorld(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) / G.view.z + G.view.x, y: (ev.clientY - r.top) / G.view.z + G.view.y };
+  }
+
+  /* ------------------------------------------------------------- shop */
+  const cards = {};
+  function buildShop() {
+    const el = $('shop');
+    W.TOWER_ORDER.forEach((type, i) => {
+      const d = W.TOWERS[type];
+      const b = document.createElement('button');
+      b.className = 'card';
+      b.innerHTML = `<span class="nm">${d.name}</span><span class="cost"></span><kbd>${i + 1}</kbd>`;
+      b.insertBefore(R.towerIcon(type, 46), b.firstChild);
+      b.addEventListener('click', () => { setPlacing(type); b.blur(); });
+      b.addEventListener('mouseenter', () => showTip(b, type));
+      b.addEventListener('mouseleave', () => { $('tip').hidden = true; });
+      el.appendChild(b);
+      cards[type] = { el: b, cost: b.querySelector('.cost'), txt: '', cls: '' };
+    });
+  }
+  function syncShop() {
+    const s = G.state;
+    for (const type of W.TOWER_ORDER) {
+      const c = cards[type], cost = W.towerCost(s, type);
+      const txt = '⚙ ' + fmt(cost), cls = 'card' + (s.money < cost ? ' no' : '') + (G.placing === type ? ' on' : '');
+      if (c.txt !== txt) { c.txt = txt; c.cost.textContent = txt; }
+      if (c.cls !== cls) { c.cls = cls; c.el.className = cls; }
+    }
+  }
+  function showTip(card, type) {
+    const d = W.TOWERS[type], st = W.calcStats({ type, lv: [0, 0, 0, 0, 0] });
+    const rows = [], wall = d.kind === 'wall';
+    if (wall) rows.push(['Blocks', 'one tile'], ['Shoots', 'no'], ['Lay a row', 'click and drag']);
+    else {
+      if (type === 'venom') rows.push(['Poison', `${st.dmg}/s for ${d.poisonT}s`]);
+      else if (d.slow) rows.push(['Slow', `${Math.round(st.slow * 100)}% for ${d.slowT}s`]);
+      else if (d.kind === 'flame') rows.push(['Damage', `${Math.round(st.dmg * st.rate)}/s to all in cone`]);
+      else rows.push(['Damage', String(st.dmg)]);
+      if (d.kind !== 'flame') rows.push(['Fire rate', st.rate + '/s']);
+      rows.push(['Range', Math.round(st.range) + (d.minRange ? ` (min ${d.minRange})` : '')]);
+      if (d.splash) rows.push(['Blast radius', d.splash]);
+      if (d.chains) rows.push(['Chains to', d.chains + ' more']);
+      rows.push(['Hull', d.hp], ['Type', W.DMG_TYPES[d.type]]);
+    }
+    const tip = $('tip');
+    tip.innerHTML = `<h4>${d.name}<small>${d.tag}</small></h4><p>${d.desc}</p>` +
+      `<dl>${rows.map((r) => `<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')}</dl>` +
+      `<p><span class="good">${wall ? 'Good for' : 'Good vs'} ${d.good}</span><br><span class="bad">Weak: ${d.bad}</span></p>`;
+    tip.hidden = false;
+    const sr = $('stage').getBoundingClientRect(), cr = card.getBoundingClientRect();
+    tip.style.left = clamp(cr.left - sr.left + cr.width / 2 - 125, 6, sr.width - 256) + 'px';
+    tip.style.bottom = '8px';
+  }
+  function setPlacing(type) {
+    G.placing = G.placing === type ? null : type;
+    if (G.placing) select(null);
+  }
+
+  /* ------------------------------------------------------ tower panel */
+  let pEls = null;
+  function trackVal(tw, st, i) {
+    const d = W.TOWERS[tw.type];
+    switch (i) {
+      case 0: return tw.type === 'venom' ? f1(st.dmg) + '/s' : d.slow ? Math.round(st.slow * 100) + '% slow' : f1(st.dmg);
+      case 1: return st.rate.toFixed(2) + '/s';
+      case 2: return String(Math.round(st.range));
+      case 3: return fmt(st.maxHp) + ' hull';
+      default: return d.cone ? Math.round((st.cone * 360) / Math.PI) + '°' : d.chains ? st.chains + ' jumps' : String(Math.round(st.splash));
+    }
+  }
+  function select(tw) {
+    G.sel = tw || null;
+    if (tw) G.placing = null;
+    buildPanel();
+  }
+  function buildPanel() {
+    const p = $('panel'), tw = G.sel;
+    if (!tw) { p.hidden = true; pEls = null; return; }
+    const d = W.TOWERS[tw.type];
+    if (d.kind === 'wall') {
+      p.hidden = false;
+      p.innerHTML =
+        `<div class="ph"><span class="pi"></span><div><h3>${d.name}</h3><small>${d.tag}</small></div><button class="x" data-act="close" title="Close (Esc)">×</button></div>` +
+        '<p class="pnote">Just an obstacle: raiders have to walk around it. Sell one mid-wave and its wreckage keeps the tile blocked until the wave is over.</p>' +
+        '<div class="prow"><button class="btn danger" data-act="sell" title="Sell for 70% of what it cost (X)"></button></div>';
+      p.querySelector('.pi').appendChild(R.towerIcon(tw.type, 40));
+      pEls = { wall: true, sell: p.querySelector('[data-act=sell]') };
+      refreshPanel();
+      return;
+    }
+    const tracks = [0, 1, 2, 3, 4].filter((i) => W.hasTrack(tw.type, i));
+    p.hidden = false;
+    p.innerHTML =
+      `<div class="ph"><span class="pi"></span><div><h3>${d.name}<em id="p-lv"></em></h3><small>${d.tag} · ${W.DMG_TYPES[d.type]}</small></div>` +
+      `<button class="x" data-act="close" title="Close (Esc)">×</button></div>` +
+      `<div class="hull"><i id="p-hull"></i><span id="p-hulltxt"></span></div>` +
+      `<div class="pstats" id="p-stats"></div>` +
+      `<div class="plabel">Target</div><div class="seg">${MODES.map((m, i) => `<button data-mode="${i}" title="${MODE_TIPS[i]}">${m}</button>`).join('')}</div>` +
+      `<div class="plabel">Upgrades <em>Shift-click = ×10</em></div>` +
+      `<div class="ups">${tracks.map((i) => `<button class="up" data-up="${i}"><kbd>${W.TRACKS[i].key}</kbd><span class="un">${W.trackName(tw.type, i)}<em></em></span><span class="ue"></span><span class="uc"></span></button>`).join('')}</div>` +
+      `<div class="prow"><button class="btn" data-act="repair"></button><button class="btn danger" data-act="sell" title="Sell for 70% of everything spent on it (X)"></button></div>`;
+    p.querySelector('.pi').appendChild(R.towerIcon(tw.type, 40));
+    pEls = {
+      lv: $('p-lv'), hull: $('p-hull'), hulltxt: $('p-hulltxt'), stats: $('p-stats'),
+      modes: [...p.querySelectorAll('[data-mode]')],
+      ups: [...p.querySelectorAll('.up')].map((b) => ({ b, i: +b.dataset.up, lv: b.querySelector('.un em'), ue: b.querySelector('.ue'), uc: b.querySelector('.uc') })),
+      repair: p.querySelector('[data-act=repair]'), sell: p.querySelector('[data-act=sell]'),
+    };
+    refreshPanel();
+  }
+  const setT = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+  function refreshPanel() {
+    const tw = G.sel, s = G.state;
+    if (!tw || !pEls) return;
+    if (tw.sold) { select(null); return; }
+    if (pEls.wall) { setT(pEls.sell, 'SELL +⚙ ' + fmt(W.sellValue(tw))); return; }
+    const d = W.TOWERS[tw.type], st = tw.s;
+    const total = tw.lv.reduce((a, b) => a + b, 0);
+    setT(pEls.lv, total ? 'LV ' + total : '');
+    const f = tw.hp / st.maxHp;
+    pEls.hull.style.width = Math.round(f * 100) + '%';
+    pEls.hull.style.background = tw.down > 0 ? '#555' : f > 0.5 ? 'var(--ok)' : f > 0.25 ? 'var(--hazard)' : 'var(--danger)';
+    setT(pEls.hulltxt, tw.down > 0 ? 'WRECKED — back in ' + Math.ceil(tw.down) + 's' : fmt(Math.ceil(tw.hp)) + ' / ' + fmt(st.maxHp));
+    let dps;
+    if (tw.type === 'venom') dps = f1(st.dmg) + '/s';
+    else if (d.slow) dps = Math.round(st.slow * 100) + '% slow';
+    else dps = f1(st.dmg * st.rate);
+    const html = `<div><span>${d.slow ? 'Effect' : tw.type === 'venom' ? 'Poison' : 'DPS'}</span><b>${dps}</b></div><div><span>Range</span><b>${Math.round(st.range)}</b></div>` +
+      `<div><span>Kills</span><b>${fmt(tw.kills)}</b></div><div><span>Dealt</span><b>${fmt(tw.dealt)}</b></div>`;
+    if (pEls.statsHtml !== html) { pEls.statsHtml = html; pEls.stats.innerHTML = html; }
+    pEls.modes.forEach((b, i) => { const on = tw.mode === i; if (b.classList.contains('on') !== on) b.classList.toggle('on', on); });
+    for (const u of pEls.ups) {
+      const cost = W.upCost(tw, u.i);
+      const nx = W.calcStats({ type: tw.type, lv: tw.lv.map((v, k) => (k === u.i ? v + 1 : v)) });
+      setT(u.lv, 'LV ' + tw.lv[u.i]);
+      setT(u.ue, trackVal(tw, st, u.i) + ' → ' + trackVal(tw, nx, u.i));
+      setT(u.uc, '⚙ ' + fmt(cost));
+      const dis = s.money < cost || s.phase === 'over';
+      if (u.b.disabled !== dis) u.b.disabled = dis;
+    }
+    const rc = W.repairCost(tw);
+    setT(pEls.repair, rc ? 'REPAIR ⚙ ' + fmt(rc) : 'HULL OK');
+    const rdis = !rc || s.money < rc;
+    if (pEls.repair.disabled !== rdis) pEls.repair.disabled = rdis;
+    setT(pEls.sell, 'SELL +⚙ ' + fmt(W.sellValue(tw)));
+  }
+  function doUpgrade(i, many) {
+    const tw = G.sel;
+    if (!tw || !W.hasTrack(tw.type, i)) return;
+    let n = 0;
+    while (n < (many ? 10 : 1) && W.upgrade(G.state, tw, i)) n++;
+    Sfx.play(n ? 'up' : 'deny');
+    refreshPanel();
+  }
+  function sellSel() {
+    const tw = G.sel;
+    if (!tw || G.state.phase === 'over') return;
+    const midWave = G.state.phase === 'wave';
+    const v = W.sell(G.state, tw);
+    Sfx.play('sell');
+    toast('Sold ' + W.TOWERS[tw.type].name + ' for ' + fmt(v) + ' scrap' + (midWave ? ' — its wreckage blocks the tile until the wave ends' : ''));
+    select(null);
+  }
+
+  /* ----------------------------------------------------- wave preview */
+  function buildPreview() {
+    const s = G.state, el = $('preview');
+    const counts = {};
+    for (const it of s.waveList) counts[it.type] = (counts[it.type] || 0) + 1;
+    el.innerHTML = `<h4>${s.phase === 'wave' ? 'WAVE ' + s.wave + ' UNDERWAY' : 'NEXT UP: WAVE ' + s.wave}${counts.dread ? '<em>BOSS WAVE</em>' : ''}</h4><div class="chips"></div>`;
+    const chips = el.querySelector('.chips');
+    for (const type of W.ENEMY_ORDER) {
+      if (!counts[type]) continue;
+      const d = W.ENEMIES[type];
+      const ch = document.createElement('span');
+      ch.className = 'chip' + (d.boss ? ' boss' : '');
+      ch.title = d.name + ' — ' + d.note;
+      ch.appendChild(R.enemyIcon(type, d.boss === 2 ? 42 : d.vehicle ? 30 : 24));
+      ch.appendChild(document.createTextNode('×' + counts[type]));
+      chips.appendChild(ch);
+    }
+  }
+
+  /* -------------------------------------------------------------- HUD */
+  const cache = {};
+  function setText(id, v) { if (cache[id] !== v) { cache[id] = v; $(id).textContent = v; } }
+  function updateHud() {
+    const s = G.state, inWave = s.phase === 'wave', rem = W.waveRemaining(s);
+    setText('barrels', String(s.barrels)); setText('barrels-max', '/' + s.maxBarrels);
+    const risk = W.atRisk(s);
+    setText('barrels-risk', risk ? risk + ' on the run' : '');
+    setText('money', fmt(s.money)); setText('wave', String(s.wave));
+    setText('route', String(Math.round(W.routeTiles(s))));
+    setText('enemies-label', inWave ? 'Raiders left' : 'Raiders incoming');
+    setText('enemies', inWave ? rem + ' / ' + s.waveTotal : String(s.waveTotal));
+    const pct = inWave ? Math.round((rem / Math.max(1, s.waveTotal)) * 100) + '%' : '100%';
+    if (cache.bar !== pct) { cache.bar = pct; $('enemybar').style.width = pct; }
+    let label, dis = false;
+    if (s.phase === 'over') { label = 'RUN OVER'; dis = true; }
+    else if (inWave) { label = 'WAVE ' + s.wave + ' UNDERWAY'; dis = true; }
+    else if (G.auto && G.started && isFinite(G.autoT)) label = 'WAVE ' + s.wave + ' IN ' + Math.max(1, Math.ceil(G.autoT)) + 's';
+    else label = 'SEND WAVE ' + s.wave;
+    setText('btn-wave', label);
+    if (cache.wdis !== dis) { cache.wdis = dis; $('btn-wave').disabled = dis; }
+    setText('btn-pause', G.paused ? 'RESUME' : 'PAUSE');
+    if (cache.plive !== G.paused) { cache.plive = G.paused; $('btn-pause').classList.toggle('live', G.paused); }
+    const pb = G.paused && !G.modal;
+    if (cache.pb !== pb) { cache.pb = pb; $('pausebadge').hidden = !pb; }
+    syncShop();
+  }
+  function setSpeed(v) {
+    G.speed = v;
+    document.querySelectorAll('#speed button').forEach((b) => b.classList.toggle('on', +b.dataset.s === v));
+    savePrefs();
+  }
+  function setPaused(p) { G.paused = p; if (p) saveLocal(); }
+  function sendWave() {
+    if (G.modal || !G.started) return;
+    if (W.startWave(G.state)) { if (G.paused) setPaused(false); }
+  }
+
+  /* ------------------------------------------------------ persistence */
+  function savePrefs() { store.set(LS_PREF, JSON.stringify({ muted: Sfx.muted, auto: G.auto, speed: G.speed })); }
+  function loadPrefs() {
+    let p = {};
+    try { p = JSON.parse(store.get(LS_PREF) || '{}') || {}; } catch (e) { /* ignore bad prefs */ }
+    Sfx.setMuted(!!p.muted);
+    G.auto = !!p.auto; $('auto').checked = G.auto;
+    if ([1, 2, 4].includes(p.speed)) G.speed = p.speed;
+    $('btn-sound').classList.toggle('off', Sfx.muted);
+    setSpeed(G.speed);
+  }
+  function saveLocal() {
+    const s = G.state;
+    if (!s || !G.started) return;
+    if (s.phase === 'over') store.del(LS_SAVE);
+    else store.set(LS_SAVE, JSON.stringify(W.pack(s)));
+  }
+  const baseUrl = () => location.href.split('#')[0];
+
+  /* ------------------------------------------------------------ games */
+  function setGame(s) {
+    G.state = s; G.sel = null; G.placing = null; G.acc = 0; G.hover = null; G.overShown = false;
+    G.autoT = Infinity; // AUTO never fires the first wave of a fresh or loaded run on its own
+    R.buildBackground(s.map); R.reset();
+    buildPreview(); buildPanel();
+  }
+  function startWith(s, paused) {
+    setGame(s);
+    G.started = true;
+    closeModal();
+    G.paused = !!paused;
+    if (s.phase === 'over') gameOver(true);
+  }
+  function newRun(seed) { startWith(W.newGame(seed || randSeed()), false); toast('The walls by your depot already bend the route. Add your own, then send wave 1'); }
+
+  function gameOver(now) {
+    if (G.overShown) return;
+    G.overShown = true;
+    store.del(LS_SAVE);
+    if (!now) Sfx.play('over');
+    setTimeout(() => {
+      const s = G.state;
+      openModal('over',
+        `<h2>THE DEPOT IS DRY</h2><p>The raiders drove off with your last barrel on wave ${s.wave}.</p>` +
+        `<div class="big"><div><b>${s.wave - 1}</b><small>Waves held</small></div><div><b>${fmt(s.stats.kills)}</b><small>Raiders stopped</small></div>` +
+        `<div><b>${fmt(s.stats.earned)}</b><small>Scrap earned</small></div><div><b>${clock(s.time)}</b><small>Time</small></div></div>` +
+        `<div class="row"><button class="btn primary" data-act="new">NEW RUN</button><button class="btn" data-act="again">SAME MAP AGAIN</button></div>`);
+    }, now ? 0 : 1100);
+  }
+
+  /* ----------------------------------------------------------- modals */
+  const KEYS =
+    '<hr><div class="keys">' +
+    '<span><kbd>1</kbd>–<kbd>9</kbd></span><span>pick a wall or tower</span><span><kbd>Space</kbd></span><span>pause / resume</span>' +
+    '<span><kbd>N</kbd></span><span>send next wave</span><span><kbd>F</kbd></span><span>game speed</span>' +
+    '<span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd></span><span>upgrade selected</span><span><kbd>X</kbd></span><span>sell selected</span>' +
+    '<span>Wheel / drag</span><span>zoom / pan (drag lays walls)</span><span><kbd>Shift</kbd>+click</span><span>build several / upgrade ×10</span>' +
+    '</div>';
+  function openModal(name, html) {
+    if (!G.modal) G.wasPaused = G.paused;
+    G.modal = name; G.paused = true;
+    $('modal').innerHTML = html;
+    $('overlay').hidden = false;
+    $('tip').hidden = true;
+  }
+  function closeModal() {
+    if (!G.modal) return;
+    $('overlay').hidden = true;
+    G.modal = null; G.paused = G.wasPaused;
+  }
+  function savedInfo() {
+    try { const o = JSON.parse(store.get(LS_SAVE) || 'null'); return o && o.v === W.SAVE_V ? o : null; } catch (e) { return null; }
+  }
+  function showTitle() {
+    const o = savedInfo();
+    openModal('title',
+      '<h1>LAST <span>BARREL</span></h1><div class="sub">Endless wasteland tower defense</div>' +
+      '<p>Raiders are coming across the sand for your fuel. There is no road: they take the shortest open way to your depot, and everything you bolt down is in their way.</p>' +
+      '<ul>' +
+      '<li><b>Build the road yourself</b> — towers and Scrap Walls are obstacles. The arrows show the route raiders will take right now; bend it into a labyrinth that drags them past your guns again and again. While you place a piece, the new route shows in green. You can never wall the depot off completely. The few walls already standing by the depot show the idea, and rocks, cliffs and wrecks block raiders just the same.</li>' +
+      '<li><b>Upgrade forever</b> — click a tower: damage, fire rate, range, armor and blast area have no level cap. Selling returns 70%.</li>' +
+      '<li><b>Mix your guns</b> — bullets ping off armor, poison ignores engines, tarred raiders burn hotter.</li>' +
+      `<li><b>Mind your hull</b> — slingers, haulers and bosses shoot back until their ammo runs out. A wrecked tower is out for ${W.KO_TIME} seconds.</li>` +
+      '<li><b>Fuel thieves</b> — raiders who reach the depot haul barrels back to their gate. Kill the carrier and the barrel drops; it rolls home after a few seconds unless another raider snatches it. Fuel is only lost once it leaves the map.</li>' +
+      '<li><b>Every 5th wave</b> a Dreadnought rolls in. Clear that wave and you salvage a barrel back.</li>' +
+      '</ul><div class="row">' +
+      (o ? `<button class="btn primary" data-act="continue">CONTINUE — WAVE ${o.w}</button>` : '') +
+      `<button class="btn${o ? '' : ' primary'}" data-act="new">NEW RUN</button><button class="btn" data-act="share">LOAD A CODE</button></div>` + KEYS);
+  }
+  function showMenu() {
+    openModal('menu',
+      '<h2>PAUSED</h2><p class="note">The run saves itself in this browser. Use SAVE / SHARE to move it to another one.</p>' +
+      '<div class="row"><button class="btn primary" data-act="close">RESUME</button><button class="btn" data-act="share">SAVE / SHARE</button>' +
+      '<button class="btn" data-act="again">RESTART THIS MAP</button><button class="btn danger" data-act="new">NEW RUN</button></div>' + KEYS);
+  }
+  function showShare() {
+    const live = G.started;
+    openModal('share',
+      '<h2>SAVE / SHARE</h2>' +
+      (live
+        ? '<p>The whole run — map, towers, upgrades, even the raiders on the road right now — is packed into this link. Open it in any browser to carry on from this exact moment.</p>' +
+          '<input type="text" id="sh-link" readonly value="Packing…"><div class="row"><button class="btn primary" data-act="copy">COPY LINK</button><span class="note" id="sh-note"></span></div><hr>'
+        : '') +
+      '<p>Got a link or code from another browser? Paste it here.</p>' +
+      '<textarea id="ld-code" placeholder="Paste a Last Barrel link or code" spellcheck="false"></textarea>' +
+      `<div class="row"><button class="btn${live ? '' : ' primary'}" data-act="doload">LOAD</button><button class="btn" data-act="${live ? 'close' : 'title'}">${live ? 'CLOSE' : 'BACK'}</button><span class="note err" id="ld-err"></span></div>`);
+    if (live) {
+      W.encode(G.state).then((code) => {
+        const el = $('sh-link');
+        if (!el) return;
+        el.value = baseUrl() + '#s=' + code;
+        $('sh-note').textContent = code.length + ' characters';
+      });
+    }
+  }
+  function copyLink() {
+    const el = $('sh-link'), note = $('sh-note');
+    const done = () => { note.textContent = 'Copied to clipboard'; };
+    const fallback = () => { el.focus(); el.select(); try { document.execCommand('copy'); done(); } catch (e) { note.textContent = 'Press Ctrl/Cmd+C to copy'; } };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(el.value).then(done, fallback);
+    else fallback();
+  }
+  function loadCode(text) {
+    return W.decode(text).then((s) => {
+      startWith(s, true);
+      saveLocal();
+      if (s.phase !== 'over') toast('Session loaded — paused. Press Space to resume.');
+    });
+  }
+  $('modal').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    switch (b.dataset.act) {
+      case 'new': newRun(); break;
+      case 'again': newRun(G.state.seed); break;
+      case 'close': closeModal(); break;
+      case 'title': showTitle(); break;
+      case 'share': showShare(); break;
+      case 'copy': copyLink(); break;
+      case 'continue': {
+        const o = savedInfo();
+        try { startWith(W.unpack(o), true); toast('Welcome back — paused. Press Space to resume.'); }
+        catch (err) { store.del(LS_SAVE); showTitle(); toast('That save could not be read', true); }
+        break;
+      }
+      case 'doload':
+        $('ld-err').textContent = '';
+        loadCode($('ld-code').value).catch((err) => { const el = $('ld-err'); if (el) el.textContent = (err && err.message) || 'Could not read that code'; });
+        break;
+    }
+  });
+
+  /* ------------------------------------------------------------ input */
+  let drag = null;
+  function setHover(ev) {
+    const w = toWorld(ev), cx = Math.floor(w.x / W.TILE), cy = Math.floor(w.y / W.TILE);
+    G.hover = { cx, cy, tw: W.towerAt(G.state, cx, cy) };
+  }
+  const PLACE_MSG = {
+    taken: 'Cannot build there',
+    raider: 'A raider is standing there',
+    sealed: 'That would wall the depot off — raiders must always have a way through',
+  };
+  // Put the selected piece on a tile. Walls (and Shift-clicks) stay in placing mode for the next one.
+  function tryPlace(cx, cy, keep, quiet) {
+    const s = G.state, type = G.placing;
+    const err = W.placeError(s, cx, cy);
+    const tw = !err && s.money >= W.towerCost(s, type) ? W.buyTower(s, type, cx, cy) : null;
+    if (!tw) {
+      if (!quiet) { Sfx.play('deny'); toast(err ? PLACE_MSG[err] : 'Not enough scrap', true); }
+      return null;
+    }
+    Sfx.play('build');
+    if ((keep || type === 'wall') && s.money >= W.towerCost(s, type)) return tw;
+    if (type === 'wall') G.placing = null; else select(tw);
+    return tw;
+  }
+  function clickWorld(ev) {
+    const s = G.state, w = toWorld(ev), cx = Math.floor(w.x / W.TILE), cy = Math.floor(w.y / W.TILE);
+    if (G.placing) { tryPlace(cx, cy, ev.shiftKey, false); return; }
+    select(W.towerAt(s, cx, cy));
+  }
+  // Dragging with a wall selected lays a row of them instead of panning the map.
+  function paintTo(cx, cy) {
+    const x0 = drag.lx, y0 = drag.ly, n = Math.max(Math.abs(cx - x0), Math.abs(cy - y0));
+    for (let i = 1; i <= n && G.placing === 'wall'; i++) tryPlace(Math.round(x0 + ((cx - x0) * i) / n), Math.round(y0 + ((cy - y0) * i) / n), true, true);
+    drag.lx = cx; drag.ly = cy;
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, vx: G.view.x, vy: G.view.y, moved: e.button !== 0, btn: e.button, paint: false, lx: 0, ly: 0 };
+    if (e.button === 0 && G.placing === 'wall' && !G.modal) {
+      setHover(e);
+      drag.paint = true; drag.lx = G.hover.cx; drag.ly = G.hover.cy;
+      tryPlace(G.hover.cx, G.hover.cy, true, false);
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    setHover(e);
+    if (!drag) return;
+    if (drag.paint) {
+      if (G.hover.cx !== drag.lx || G.hover.cy !== drag.ly) paintTo(G.hover.cx, G.hover.cy);
+      return;
+    }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 6) drag.moved = true;
+    if (drag.moved && (dx || dy)) {
+      drag.panned = true;
+      canvas.classList.add('grab');
+      G.view.x = drag.vx - dx / G.view.z; G.view.y = drag.vy - dy / G.view.z;
+      clampView();
+    }
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    const d = drag;
+    drag = null;
+    canvas.classList.remove('grab');
+    if (!d || G.modal || d.paint) return;
+    if (d.btn === 0 && !d.moved) clickWorld(e);
+    else if (d.btn === 2 && !d.panned) { if (G.placing) G.placing = null; else select(null); }
+  });
+  canvas.addEventListener('pointercancel', () => { drag = null; canvas.classList.remove('grab'); });
+  canvas.addEventListener('pointerleave', () => { if (!drag) G.hover = null; });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
+  }, { passive: false });
+
+  $('panel').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || !G.sel) return;
+    if (b.dataset.up !== undefined) doUpgrade(+b.dataset.up, e.shiftKey);
+    else if (b.dataset.mode !== undefined) { G.sel.mode = +b.dataset.mode; refreshPanel(); }
+    else if (b.dataset.act === 'close') select(null);
+    else if (b.dataset.act === 'sell') sellSel();
+    else if (b.dataset.act === 'repair') { Sfx.play(W.repair(G.state, G.sel) ? 'build' : 'deny'); refreshPanel(); }
+    b.blur();
+  });
+
+  $('btn-wave').addEventListener('click', (e) => { sendWave(); e.currentTarget.blur(); });
+  $('btn-pause').addEventListener('click', (e) => { setPaused(!G.paused); e.currentTarget.blur(); });
+  $('btn-share').addEventListener('click', (e) => { showShare(); e.currentTarget.blur(); });
+  $('btn-menu').addEventListener('click', (e) => { showMenu(); e.currentTarget.blur(); });
+  $('btn-sound').addEventListener('click', (e) => {
+    Sfx.setMuted(!Sfx.muted);
+    e.currentTarget.classList.toggle('off', Sfx.muted);
+    savePrefs(); e.currentTarget.blur();
+  });
+  $('auto').addEventListener('change', (e) => { G.auto = e.target.checked; G.autoT = 5; savePrefs(); e.target.blur(); });
+  $('speed').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { setSpeed(+b.dataset.s); b.blur(); } });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (G.modal) {
+      if (k === 'Escape' && (G.modal === 'menu' || (G.modal === 'share' && G.started))) closeModal();
+      return;
+    }
+    if (k >= '1' && k <= '9') setPlacing(W.TOWER_ORDER[+k - 1]);
+    else if (k === ' ') { e.preventDefault(); setPaused(!G.paused); }
+    else if (k === 'Escape') { if (G.placing) G.placing = null; else if (G.sel) select(null); else showMenu(); }
+    else if (k === 'n' || k === 'Enter') sendWave();
+    else if (k === 'f') setSpeed(G.speed === 1 ? 2 : G.speed === 2 ? 4 : 1);
+    else if (k === 'm') $('btn-sound').click();
+    else if (k === 'x' || k === 'Delete') sellSel();
+    else if ('qwert'.includes(k)) doUpgrade('qwert'.indexOf(k), e.shiftKey);
+    else if (k.startsWith('Arrow')) {
+      const st = 70 / G.view.z;
+      G.view.x += k === 'ArrowLeft' ? -st : k === 'ArrowRight' ? st : 0;
+      G.view.y += k === 'ArrowUp' ? -st : k === 'ArrowDown' ? st : 0;
+      clampView(); e.preventDefault();
+    }
+  });
+  const arm = () => { Sfx.armed = true; };
+  window.addEventListener('pointerdown', arm, { once: true });
+  window.addEventListener('keydown', arm, { once: true });
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) new ResizeObserver(resize).observe($('stage'));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveLocal(); });
+  window.addEventListener('pagehide', saveLocal);
+
+  /* -------------------------------------------------------- main loop */
+  let grabToastT = -1e9;
+  function flashFuel() {
+    const el = $('st-barrels');
+    el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit');
+  }
+  function handleEvents(s) {
+    if (!s.ev.length) return;
+    const evs = s.ev.splice(0);
+    for (const e of evs) {
+      if (e.k === 'wavestart') {
+        Sfx.play('horn'); buildPreview(); saveLocal();
+        if (s.waveList.some((it) => it.type === 'dread')) toast('BOSS WAVE — a Dreadnought is coming', true);
+      } else if (e.k === 'clear') {
+        Sfx.play('clear'); buildPreview(); saveLocal(); G.autoT = 5;
+        toast(`Wave ${e.n} cleared  ·  +${e.bonus} scrap` + (e.barrel ? '  ·  +1 barrel salvaged' : ''));
+      } else if (e.k === 'grab') {
+        flashFuel();
+        const now = performance.now();
+        if (now - grabToastT > 9000) { grabToastT = now; toast('Raiders grabbed fuel — stop them before they reach their gate', true); }
+      } else if (e.k === 'steal') flashFuel();
+      else if (e.k === 'over') gameOver(false);
+    }
+  }
+  let last = performance.now(), saveT = 0, frameN = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    const s = G.state;
+    let simDt = 0;
+    if (!G.paused && s.phase !== 'over') {
+      G.acc += dt * G.speed;
+      let n = 0;
+      while (G.acc >= STEP && n < 14) { W.step(s, STEP); G.acc -= STEP; n++; }
+      if (n >= 14) G.acc = 0;
+      simDt = n * STEP;
+      if (G.auto && G.started && s.phase === 'build' && isFinite(G.autoT)) {
+        G.autoT -= dt;
+        if (G.autoT <= 0) { G.autoT = 5; W.startWave(s); }
+      }
+      saveT += dt;
+      if (saveT > 20) { saveT = 0; saveLocal(); }
+    }
+    handleEvents(s);
+    if (s.phase === 'over' && !G.overShown && G.started) gameOver(false);
+    R.draw(ctx, s, G, simDt, now / 1000);
+    updateHud();
+    if (G.sel && (frameN++ & 3) === 0) refreshPanel();
+    requestAnimationFrame(frame);
+  }
+
+  /* ------------------------------------------------------------- boot */
+  buildShop();
+  loadPrefs();
+  resize();
+  setGame(W.newGame(randSeed()));
+  const m = location.hash.match(/s=([A-Za-z0-9_-]+)/);
+  if (m) {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* file:// may refuse */ }
+    loadCode(m[1]).catch(() => { showTitle(); toast('The session in that link could not be read', true); });
+  } else showTitle();
+  requestAnimationFrame(frame);
+})();
