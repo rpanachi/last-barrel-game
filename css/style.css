@@ -218,3 +218,27 @@ kbd {
   #panel { width: 228px; }
   .modal h1 { font-size: 40px; }
 }
+@media (max-width: 600px) { /* phones */
+  #hud { gap: 4px 5px; padding: 4px 6px; }
+  .brand, .spacer { display: none; }
+  .stat { padding: 2px 6px 2px 4px; min-height: 30px; gap: 4px; }
+  .stat .ico { width: 15px; height: 18px; }
+  .stat small { font-size: 8px; }
+  .stat.wide { min-width: 84px; flex: 1 1 auto; }
+  .btn { height: 30px; }
+  .btn.sq { width: 30px; }
+  .btn.primary { min-width: 0; flex: 1 1 auto; }
+  .seg button { height: 30px; padding: 0 8px; }
+  #shop { padding: 4px 6px; gap: 4px; }
+  .card { min-width: 66px; }
+  .card .nm { font-size: 10.5px; letter-spacing: .03em; }
+  .card kbd { display: none; }
+  #panel { left: 6px; right: 6px; top: auto; bottom: 6px; width: auto; max-height: 62%; }
+  #preview { padding: 4px 7px 5px; }
+  #toast { font-size: 13px; white-space: normal; bottom: 12px; }
+  #pausebadge { font-size: 18px; padding: 6px 14px 4px; bottom: 50%; }
+  .modal { padding: 14px 14px 12px; }
+  .modal h1 { font-size: 34px; }
+  .modal p, .modal li { font-size: 12.5px; }
+  .keys, .modal hr { display: none; }
+}

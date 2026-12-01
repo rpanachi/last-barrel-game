@@ -27,8 +27,8 @@
   W.TOWER_ORDER = ['wall', 'rattler', 'boomer', 'tar', 'venom', 'longshot', 'scorcher', 'lobber', 'arc'];
   W.TOWERS = {
     wall: {
-      name: 'Scrap Wall', tag: 'Barricade', kind: 'wall', type: null, color: '#8e9092',
-      desc: 'A welded heap of junk. It does nothing but stand in the way, which is the point: raiders have to walk around it.',
+      name: 'Sandbags', tag: 'Barricade', kind: 'wall', type: null, color: '#b79a6a',
+      desc: 'A wall of stacked sandbags. It does nothing but stand in the way, which is the point: raiders have to walk around it.',
       good: 'bending the route', bad: 'does not shoot',
       cost: 10, infl: 1.015, dmg: 0, rate: 0, range: 0, hp: 1,
     },

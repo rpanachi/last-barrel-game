@@ -55,11 +55,22 @@
     v.x = vw >= W.WORLD_W ? (W.WORLD_W - vw) / 2 : clamp(v.x, 0, W.WORLD_W - vw);
     v.y = vh >= W.WORLD_H ? (W.WORLD_H - vh) / 2 : clamp(v.y, 0, W.WORLD_H - vh);
   }
+  let refitting = false;
   function resize() {
     const r = canvas.getBoundingClientRect();
     G.dpr = Math.min(2, window.devicePixelRatio || 1);
     G.cw = Math.max(1, r.width); G.ch = Math.max(1, r.height);
     canvas.width = Math.round(G.cw * G.dpr); canvas.height = Math.round(G.ch * G.dpr);
+    // Before a run starts nothing is at stake, so the board on show simply follows the window. (Once a run
+    // is going its board is fixed; a window of another shape then shows open desert around it.)
+    if (G.state && !G.started && !refitting) {
+      const b = W.boardFor(G.cw, G.ch);
+      if (b.cols !== W.COLS || b.rows !== W.ROWS || b.vert !== G.state.map.vert) {
+        refitting = true;
+        setGame(W.newGame(G.state.seed, b));
+        refitting = false;
+      }
+    }
     G.minZ = Math.min(G.cw / W.WORLD_W, G.ch / W.WORLD_H);
     if (G.fit || G.view.z < G.minZ) G.view.z = G.minZ;
     clampView();
@@ -318,6 +329,7 @@
     G.state = s; G.sel = null; G.placing = null; G.acc = 0; G.hover = null; G.overShown = false;
     G.autoT = Infinity; // AUTO never fires the first wave of a fresh or loaded run on its own
     R.buildBackground(s.map); R.reset();
+    G.fit = true; resize(); // the new board may be another size: fit it to the window again
     buildPreview(); buildPanel();
   }
   function startWith(s, paused) {
@@ -327,7 +339,14 @@
     G.paused = !!paused;
     if (s.phase === 'over') gameOver(true);
   }
-  function newRun(seed) { startWith(W.newGame(seed || randSeed()), false); toast('The walls by your depot already bend the route. Add your own, then send wave 1'); }
+  // A new run gets a board cut to the window: as wide and as tall as the space allows, and upright (gate on
+  // top, depot at the bottom) when the window is taller than it is wide. `sameMap` replays the current one.
+  function newRun(sameMap) {
+    const cur = G.state, again = sameMap && cur;
+    const board = again ? { cols: W.COLS, rows: W.ROWS, vert: cur.map.vert } : W.boardFor(G.cw, G.ch);
+    startWith(W.newGame(again ? cur.seed : randSeed(), board), false);
+    toast('The sandbags by your depot already bend the route. Add your own, then send wave 1');
+  }
 
   function gameOver(now) {
     if (G.overShown) return;
@@ -373,7 +392,7 @@
       '<h1>LAST <span>BARREL</span></h1><div class="sub">Endless wasteland tower defense</div>' +
       '<p>Raiders are coming across the sand for your fuel. There is no road: they take the shortest open way to your depot, and everything you bolt down is in their way.</p>' +
       '<ul>' +
-      '<li><b>Build the road yourself</b> — towers and Scrap Walls are obstacles. The arrows show the route raiders will take right now; bend it into a labyrinth that drags them past your guns again and again. While you place a piece, the new route shows in green. You can never wall the depot off completely. The few walls already standing by the depot show the idea, and rocks, cliffs and wrecks block raiders just the same.</li>' +
+      '<li><b>Build the road yourself</b> — towers and Sandbags are obstacles. The arrows show the route raiders will take right now; bend it into a labyrinth that drags them past your guns again and again. While you place a piece, the new route shows in green. You can never wall the depot off completely. The sandbags already standing by the depot show the idea, and rocks, cliffs and wrecks block raiders just the same.</li>' +
       '<li><b>Upgrade forever</b> — click a tower: damage, fire rate, range, armor and blast area have no level cap. Selling returns 70%.</li>' +
       '<li><b>Mix your guns</b> — bullets ping off armor, poison ignores engines, tarred raiders burn hotter.</li>' +
       `<li><b>Mind your hull</b> — slingers, haulers and bosses shoot back until their ammo runs out. A wrecked tower is out for ${W.KO_TIME} seconds.</li>` +
@@ -428,7 +447,7 @@
     if (!b) return;
     switch (b.dataset.act) {
       case 'new': newRun(); break;
-      case 'again': newRun(G.state.seed); break;
+      case 'again': newRun(true); break;
       case 'close': closeModal(); break;
       case 'title': showTitle(); break;
       case 'share': showShare(); break;
@@ -633,7 +652,7 @@
   buildShop();
   loadPrefs();
   resize();
-  setGame(W.newGame(randSeed()));
+  setGame(W.newGame(randSeed(), W.boardFor(G.cw, G.ch)));
   const m = location.hash.match(/s=([A-Za-z0-9_-]+)/);
   if (m) {
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* file:// may refuse */ }

@@ -6,8 +6,15 @@
 (function () {
   'use strict';
   const W = globalThis.WL;
-  const { TILE, COLS, ROWS, TOWERS, ENEMIES, TOWER_ORDER, ENEMY_ORDER, TRACKS } = W;
-  const N = COLS * ROWS;
+  const { TILE, TOWERS, ENEMIES, TOWER_ORDER, ENEMY_ORDER, TRACKS } = W;
+  // The board is cut to the player's window when a run starts (see boardFor), so its size is a variable.
+  // Only one run is live at a time; everything below reads these three.
+  const DEF_COLS = W.COLS, DEF_ROWS = W.ROWS;
+  let COLS = DEF_COLS, ROWS = DEF_ROWS, N = COLS * ROWS;
+  W.setBoard = function (cols, rows) {
+    W.COLS = COLS = cols; W.ROWS = ROWS = rows; N = cols * rows;
+    W.WORLD_W = cols * TILE; W.WORLD_H = rows * TILE;
+  };
   const FAT = 12; // half-width of the lane a raider needs to walk a straight line without clipping a corner
 
   function mulberry32(a) {
@@ -36,59 +43,84 @@
   const centerY = (i) => (((i / COLS) | 0) + 0.5) * TILE;
   const cellAt = (x, y) => clamp(Math.floor(y / TILE), 0, ROWS - 1) * COLS + clamp(Math.floor(x / TILE), 0, COLS - 1);
   W.cellAt = cellAt;
+  const inside = (e) => e.x >= 0 && e.y >= 0; // false while a raider is still out beyond the gate
 
   // 4-way flood fill. (Diagonal steps never squeeze between two blocked corners, so 4-way reachability is exact.)
-  function flood(block, start) {
-    const seen = new Uint8Array(N), q = [start];
+  function flood(block, start, cols, n) {
+    cols = cols || COLS; n = n || N;
+    const seen = new Uint8Array(n), q = [start];
     seen[start] = 1;
     for (let h = 0; h < q.length; h++) {
-      const c = q[h], cx = c % COLS;
+      const c = q[h], cx = c % cols;
       if (cx > 0 && !seen[c - 1] && !block[c - 1]) { seen[c - 1] = 1; q.push(c - 1); }
-      if (cx < COLS - 1 && !seen[c + 1] && !block[c + 1]) { seen[c + 1] = 1; q.push(c + 1); }
-      if (c >= COLS && !seen[c - COLS] && !block[c - COLS]) { seen[c - COLS] = 1; q.push(c - COLS); }
-      if (c < N - COLS && !seen[c + COLS] && !block[c + COLS]) { seen[c + COLS] = 1; q.push(c + COLS); }
+      if (cx < cols - 1 && !seen[c + 1] && !block[c + 1]) { seen[c + 1] = 1; q.push(c + 1); }
+      if (c >= cols && !seen[c - cols] && !block[c - cols]) { seen[c - cols] = 1; q.push(c - cols); }
+      if (c < n - cols && !seen[c + cols] && !block[c + cols]) { seen[c + cols] = 1; q.push(c + cols); }
     }
     return seen;
   }
 
-  W.genMap = function (seed) {
+  // Board to suit a play area of w x h CSS pixels: the same shape as the area, so it fills it, with tiles
+  // of roughly 30px or more. Tall areas (phones held upright) get a vertical board: gate on top, depot below.
+  W.boardFor = function (w, h) {
+    w = Math.max(200, w || 1120); h = Math.max(200, h || 800);
+    const vert = h > w * 1.15, ar = clamp(w / h, 0.4, 2.6);
+    const cells = clamp((w * h) / 900, 320, 560);
+    const minC = vert ? 12 : 18, minR = vert ? 18 : 12, r0 = Math.sqrt(cells / ar);
+    let best = null; // of the grids near the target size, take the one that leaves the least of the area unused
+    for (let rows = Math.floor(r0) - 1; rows <= Math.ceil(r0) + 1; rows++) {
+      for (const cols of [Math.floor(rows * ar), Math.ceil(rows * ar)]) {
+        if (cols < minC || rows < minR || cols > 44 || rows > 44) continue;
+        const t = Math.min(w / cols, h / rows);
+        const waste = 1 - (cols * rows * t * t) / (w * h) + (Math.abs(cols * rows - cells) / cells) * 0.15;
+        if (!best || waste < best.waste) best = { cols, rows, waste };
+      }
+    }
+    if (!best) best = { cols: clamp(Math.round(r0 * ar), minC, 44), rows: clamp(Math.round(r0), minR, 44) };
+    return { cols: best.cols, rows: best.rows, vert };
+  };
+
+  // Maps are generated in a canonical frame: gate on the left edge, depot near the right edge, LC tiles
+  // long and SC tiles across. A vertical board is the same thing transposed (gate on top, depot at the bottom).
+  W.genMap = function (seed, vert) {
+    const LC = vert ? ROWS : COLS, SC = vert ? COLS : ROWS, M = LC * SC;
     const r = mulberry32(Math.imul(seed | 0, 0x9e3779b1) ^ 0x5bd1e995);
     const ri = (n) => Math.floor(r() * n);
-    const grid = new Uint8Array(N); // 0 open sand, 2 natural obstacle, 3 depot / gate posts, 4 kept clear (gate, depot doorstep)
-    const gy = 5 + ri(ROWS - 10);
-    const dx = COLS - 4, dy = 4 + ri(ROWS - 8);
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) grid[(dy + j) * COLS + dx + i] = 3;
-    const gateIdx = gy * COLS, goalIdx = dy * COLS + dx - 2;
-    grid[gateIdx] = 4; grid[goalIdx] = 4;
-    grid[gateIdx - COLS] = 3; grid[gateIdx + COLS] = 3; // the gate posts
+    const grid = new Uint8Array(M); // 0 open sand, 2 natural obstacle, 3 depot / gate posts, 4 kept clear (gate, depot doorstep)
+    const gy = 5 + ri(SC - 10);
+    const dx = LC - 4, dy = 4 + ri(SC - 8);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) grid[(dy + j) * LC + dx + i] = 3;
+    const gate = gy * LC, goal = dy * LC + dx - 2;
+    grid[gate] = 4; grid[goal] = 4;
+    grid[gate - LC] = 3; grid[gate + LC] = 3; // the gate posts
 
-    // Starter walls (newGame() places them as ordinary Scrap Walls the player owns): a screen in front of the
+    // Starter walls (newGame() places them as ordinary walls the player owns): a screen in front of the
     // depot door, capped on one side and with an outer wall on the other, so raiders have to walk a corridor
     // round the depot to reach the door. It shows what walls are for before the first wave.
-    const side = dy < ROWS / 2 ? 1 : -1; // wrap round whichever side has more room
-    const starter = [];
+    const side = dy < SC / 2 ? 1 : -1; // wrap round whichever side has more room
+    let starter = [];
     for (let j = -2; j <= 2; j++) starter.push([dx - 3, dy + j]);
     starter.push([dx - 2, dy - 2 * side]);
     for (let i = -3; i <= 1; i++) starter.push([dx + i, dy + 3 * side]);
 
     const reserved = (cx, cy) => (cx <= 3 && Math.abs(cy - gy) <= 2) || (cx >= dx - 4 && Math.abs(cy - dy) <= 4);
     const open = () => { // can raiders still get from the gate to the depot door, starter walls included?
-      const b = new Uint8Array(N);
-      for (let i = 0; i < N; i++) if (grid[i] === 2 || grid[i] === 3) b[i] = 1;
-      for (const [cx, cy] of starter) b[cy * COLS + cx] = 1;
-      return flood(b, goalIdx)[gateIdx] === 1;
+      const b = new Uint8Array(M);
+      for (let i = 0; i < M; i++) if (grid[i] === 2 || grid[i] === 3) b[i] = 1;
+      for (const [cx, cy] of starter) b[cy * LC + cx] = 1;
+      return flood(b, goal, LC, M)[gate] === 1;
     };
 
-    // Big landmarks: a half-buried ship, cliffs, wrecked trucks, boulder piles. They block raiders and building
+    // Big landmarks: a rusting ship, cliffs, wrecked trucks, boulder piles. They block raiders and building
     // alike, so they are free walls for whoever plans a maze around them. Kept apart from each other so there
     // is always a gap to walk (or plug) between two of them.
-    const features = [], big = new Uint8Array(N);
+    const features = [], big = new Uint8Array(M);
     const fits = (cells) => {
       for (const [cx, cy] of cells) {
-        if (cx < 0 || cy < 0 || cx >= COLS || cy >= ROWS || grid[cy * COLS + cx] !== 0 || reserved(cx, cy)) return false;
+        if (cx < 0 || cy < 0 || cx >= LC || cy >= SC || grid[cy * LC + cx] !== 0 || reserved(cx, cy)) return false;
         for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
           const nx = cx + i, ny = cy + j;
-          if (nx >= 0 && ny >= 0 && nx < COLS && ny < ROWS && big[ny * COLS + nx]) return false;
+          if (nx >= 0 && ny >= 0 && nx < LC && ny < SC && big[ny * LC + nx]) return false;
         }
       }
       return cells.length > 0;
@@ -97,9 +129,9 @@
       for (let a = 0; a < 40; a++) {
         const f = make();
         if (!fits(f.cells)) continue;
-        for (const [cx, cy] of f.cells) grid[cy * COLS + cx] = 2;
-        if (!open()) { for (const [cx, cy] of f.cells) grid[cy * COLS + cx] = 0; continue; }
-        for (const [cx, cy] of f.cells) big[cy * COLS + cx] = 1;
+        for (const [cx, cy] of f.cells) grid[cy * LC + cx] = 2;
+        if (!open()) { for (const [cx, cy] of f.cells) grid[cy * LC + cx] = 0; continue; }
+        for (const [cx, cy] of f.cells) big[cy * LC + cx] = 1;
         f.k = k; f.s = r();
         features.push(f);
         return;
@@ -107,14 +139,15 @@
     };
     const box = (x0, y0, w, h) => { const c = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) c.push([x0 + i, y0 + j]); return c; };
     const STEP = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    const scale = M / (DEF_COLS * DEF_ROWS), count = (n) => Math.max(1, Math.round(n * scale)); // fewer landmarks on a small board
     place('ship', () => {
       const horiz = r() < 0.55, len = 5 + ri(2), w = horiz ? len : 2, h = horiz ? 2 : len;
-      return { cells: box(ri(COLS - w + 1), ri(ROWS - h + 1), w, h), horiz, flip: r() < 0.5 };
+      return { cells: box(ri(LC - w + 1), ri(SC - h + 1), w, h), horiz, flip: r() < 0.5 };
     });
-    for (let n = 0; n < 2; n++) place('cliff', () => { // a ridge: a wandering line of 5-8 tiles, thicker in places
+    for (let n = count(2); n > 0; n--) place('cliff', () => { // a ridge: a wandering line of 5-8 tiles, thicker in places
       const len = 5 + ri(4), cells = [], seen = new Set();
       const add = (cx, cy) => { const key = cx + ',' + cy; if (!seen.has(key)) { seen.add(key); cells.push([cx, cy]); } };
-      let x = ri(COLS), y = ri(ROWS), d = ri(4);
+      let x = ri(LC), y = ri(SC), d = ri(4);
       for (let i = 0; i < len; i++) {
         add(x, y);
         if (r() < 0.3) { const s2 = STEP[(d + 1) % 4]; add(x + s2[0], y + s2[1]); }
@@ -123,12 +156,12 @@
       }
       return { cells };
     });
-    for (let n = 0; n < 2; n++) place('truck', () => {
+    for (let n = count(2); n > 0; n--) place('truck', () => {
       const horiz = r() < 0.5;
-      return { cells: horiz ? box(ri(COLS - 2), ri(ROWS), 3, 1) : box(ri(COLS), ri(ROWS - 2), 1, 3), horiz, flip: r() < 0.5 };
+      return { cells: horiz ? box(ri(LC - 2), ri(SC), 3, 1) : box(ri(LC), ri(SC - 2), 1, 3), horiz, flip: r() < 0.5 };
     });
-    for (let n = 0; n < 3; n++) place('boulders', () => {
-      const cells = box(ri(COLS - 1), ri(ROWS - 1), 2, 2);
+    for (let n = count(3); n > 0; n--) place('boulders', () => {
+      const cells = box(ri(LC - 1), ri(SC - 1), 2, 2);
       if (r() < 0.5) cells.splice(ri(4), 1); // an L of three instead of a square of four
       return { cells };
     });
@@ -136,9 +169,9 @@
     // Small stuff: single rocks, cacti, tyres, bones (they block one tile each) and harmless dry shrubs.
     const decor = [];
     const kinds = ['rock', 'rock', 'cactus', 'wreck', 'tires', 'bones', 'rock', 'cactus'];
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < M; i++) {
       if (grid[i]) continue;
-      const cx = i % COLS, cy = (i / COLS) | 0;
+      const cx = i % LC, cy = (i / LC) | 0;
       const v = r(), k = kinds[(r() * kinds.length) | 0], sd = r(), ox = r(), oy = r();
       if (v < 0.03 && !reserved(cx, cy)) {
         grid[i] = 2;
@@ -147,10 +180,29 @@
       }
       if (v < 0.19) decor.push({ k: 'shrub', cx, cy, s: sd, ox, oy });
     }
+
+    // canonical frame -> the real board
+    const T = (cx, cy) => (vert ? [cy, cx] : [cx, cy]);
+    const idx = (cx, cy) => { const t = T(cx, cy); return t[1] * COLS + t[0]; };
+    const px = (x, y) => (vert ? { x: y, y: x } : { x, y });
+    const out = new Uint8Array(N);
+    for (let cy = 0; cy < SC; cy++) for (let cx = 0; cx < LC; cx++) out[idx(cx, cy)] = grid[cy * LC + cx];
+    for (const d of decor) {
+      const t = T(d.cx, d.cy); d.cx = t[0]; d.cy = t[1];
+      if (vert && d.ox !== undefined) { const o = d.ox; d.ox = d.oy; d.oy = o; }
+    }
+    for (const f of features) {
+      f.cells = f.cells.map((c) => T(c[0], c[1]));
+      if (vert && f.horiz !== undefined) f.horiz = !f.horiz;
+    }
+    starter = starter.map((c) => T(c[0], c[1]));
+    const dc = T(dx, dy), depot = px((dx + 0.5) * TILE, (dy + 0.5) * TILE);
     return {
-      seed, grid, decor, features, starter, gateIdx, goalIdx,
-      spawn: { x: -24, y: (gy + 0.5) * TILE, cx: 0, cy: gy },
-      depot: { x: (dx + 0.5) * TILE, y: (dy + 0.5) * TILE, cx: dx, cy: dy },
+      seed, vert: !!vert, grid: out, decor, features, starter, gateIdx: idx(0, gy), goalIdx: idx(dx - 2, dy),
+      spawn: px(-24, (gy + 0.5) * TILE),               // where raiders appear, just off the board
+      out: px(-1, 0),                                   // unit vector pointing out through the gate
+      door: px((dx + 0.5) * TILE - 46, (dy + 0.5) * TILE), // just inside the depot door
+      depot: { x: depot.x, y: depot.y, cx: dc[0], cy: dc[1] },
     };
   };
 
@@ -235,8 +287,8 @@
   // That turns the grid route into natural any-angle movement (dead straight across open sand).
   function pick(nav, map, e) {
     e.tv = nav.v;
-    if (e.exit) { e.wc = -1; e.wx = map.spawn.x - 12; e.wy = map.spawn.y; return; }
-    if (e.x < 0) { // still outside the gate
+    if (e.exit) { e.wc = -1; e.wx = map.spawn.x + map.out.x * 12; e.wy = map.spawn.y + map.out.y * 12; return; }
+    if (!inside(e)) { // still outside the gate
       if (e.back) { e.exit = true; pick(nav, map, e); return; }
       e.wc = map.gateIdx; e.wx = centerX(e.wc); e.wy = centerY(e.wc);
       return;
@@ -267,7 +319,7 @@
       pts.push({ x: g.x, y: g.y });
       if (nav.depot[g.wc] === 0) break;
     }
-    pts.push({ x: map.depot.x - 46, y: map.depot.y });
+    pts.push({ x: map.door.x, y: map.door.y });
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
     return { pts, cum, len: cum[cum.length - 1] };
@@ -288,12 +340,12 @@
     const i = cy * COLS + cx;
     if (s.map.grid[i] !== 0 || s.occ.has(i) || s.rubble.has(i)) return 'taken';
     const en = s.enemies;
-    for (let k = 0; k < en.length; k++) if (!en[k].dead && en[k].x >= 0 && cellAt(en[k].x, en[k].y) === i) return 'raider';
+    for (let k = 0; k < en.length; k++) if (!en[k].dead && inside(en[k]) && cellAt(en[k].x, en[k].y) === i) return 'raider';
     const seen = flood(blockMap(s, i), s.map.goalIdx);
     if (!seen[s.map.gateIdx]) return 'sealed';
     for (let k = 0; k < en.length; k++) {
       const e = en[k];
-      if (!e.dead && e.x >= 0 && !seen[cellAt(e.x, e.y)]) return 'sealed';
+      if (!e.dead && inside(e) && !seen[cellAt(e.x, e.y)]) return 'sealed';
     }
     return null;
   };
@@ -366,19 +418,22 @@
   }
 
   /* -------------------------------------------------------------- state */
-  // `bare` skips the starter walls (a loaded save lists whichever of them are still standing).
-  W.newGame = function (seed, bare) {
+  // opts: { cols, rows, vert } = the board (default 28 x 20, gate on the left);
+  //       bare = skip the starter walls (a loaded save lists whichever of them are still standing).
+  W.newGame = function (seed, opts) {
+    opts = opts || {};
     seed = ((seed >>> 0) % 2147483647) || 1;
+    W.setBoard(opts.cols || DEF_COLS, opts.rows || DEF_ROWS);
     const s = {
       seed, wave: 1, phase: 'build', money: W.START_MONEY, barrels: W.START_BARRELS, maxBarrels: W.START_BARRELS,
       time: 0, towers: [], enemies: [], shots: [], fx: [], ev: [], nextId: 1,
       waveT: 0, spawnIdx: 0, waveList: null, waveTotal: 0, waveDone: 0,
       stats: { kills: 0, leaked: 0, earned: 0, lost: 0 }, noFx: false, drops: [],
       rubble: new Set(), // cells of pieces sold mid-wave: they keep blocking until the wave is over
-      map: W.genMap(seed), occ: new Map(),
+      map: W.genMap(seed, !!opts.vert), occ: new Map(),
       nav: { v: 0, block: null, depot: null, gate: null, route: null, pv: null },
     };
-    if (!bare) {
+    if (!opts.bare) {
       for (const [cx, cy] of s.map.starter) { // free walls: nothing was spent on them, so selling one returns nothing
         if (s.map.grid[cy * COLS + cx] !== 0) continue;
         const tw = mkTower('wall', cx, cy);
@@ -438,7 +493,7 @@
       const n = e.carry;
       e.carry = 0;
       s.stats.leaked++; s.stats.lost += n;
-      fx(s, { k: 'steal', x: 70, y: s.map.spawn.y, n });
+      fx(s, { k: 'steal', x: centerX(s.map.gateIdx) - s.map.out.x * 50, y: centerY(s.map.gateIdx) - s.map.out.y * 50, n });
       s.ev.push({ k: 'steal', n, type: e.type });
       if (s.barrels + W.atRisk(s) <= 0) { s.phase = 'over'; s.ev.push({ k: 'over' }); }
     }
@@ -488,7 +543,7 @@
     if (tw) tw.kills++;
     fx(s, { k: 'die', x: e.x, y: e.y, type: e.type, b });
     if (e.carry > 0) { // its loot stays on the sand, up for grabs until it rolls home
-      s.drops.push({ x: Math.max(8, e.x), y: e.y, n: e.carry, t: W.DROP_TIME, age: 0 });
+      s.drops.push({ x: Math.max(8, e.x), y: Math.max(8, e.y), n: e.carry, t: W.DROP_TIME, age: 0 });
       e.carry = 0;
     }
     if (def.spawn) {
@@ -739,7 +794,8 @@
       s.waveT += dt;
       const L = s.waveList;
       while (s.spawnIdx < L.length && L[s.spawnIdx].t <= s.waveT) {
-        mkEnemy(s, L[s.spawnIdx].type, s.wave, map.spawn.x - Math.random() * 14, map.spawn.y);
+        const back = Math.random() * 14;
+        mkEnemy(s, L[s.spawnIdx].type, s.wave, map.spawn.x + map.out.x * back, map.spawn.y + map.out.y * back);
         s.spawnIdx++;
       }
     }
@@ -768,7 +824,7 @@
       if (s.phase === 'over') return;
       if (e.dead) continue;
       // tiles of walking left to wherever it is going (used by "first"/"last" targeting)
-      e.rem = e.exit ? 0 : e.x < 0 ? nav.depot[map.gateIdx] + 1 : (e.back ? nav.gate : nav.depot)[cellAt(e.x, e.y)];
+      e.rem = e.exit ? 0 : !inside(e) ? nav.depot[map.gateIdx] + 1 : (e.back ? nav.gate : nav.depot)[cellAt(e.x, e.y)];
 
       if (e.ammo > 0) {
         e.cd -= dt;
@@ -891,7 +947,7 @@
   const r2 = (v) => Math.round(v * 100) / 100;
   W.pack = function (s) {
     const o = {
-      v: SAVE_V, sd: s.seed, w: s.wave, ph: s.phase === 'wave' ? 1 : s.phase === 'over' ? 2 : 0,
+      v: SAVE_V, sd: s.seed, bd: [COLS, ROWS, s.map.vert ? 1 : 0], w: s.wave, ph: s.phase === 'wave' ? 1 : s.phase === 'over' ? 2 : 0,
       m: Math.floor(s.money), b: s.barrels, t: Math.round(s.time),
       st: [s.stats.kills, s.stats.leaked, Math.round(s.stats.earned), s.stats.lost],
       tw: s.towers.map((t) => [
@@ -918,7 +974,14 @@
     if (o.v !== SAVE_V) throw new Error('That session is from an older version of the game');
     const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? clamp(v, lo, hi) : d; };
     const int = (v, lo, hi, d) => Math.floor(num(v, lo, hi, d));
-    const s = W.newGame(int(o.sd, 1, 2147483646, 1), true);
+    let cols = DEF_COLS, rows = DEF_ROWS, vert = false;
+    if (Array.isArray(o.bd)) {
+      vert = o.bd[2] === 1;
+      cols = int(o.bd[0], vert ? 12 : 18, 44, DEF_COLS); rows = int(o.bd[1], vert ? 18 : 12, 44, DEF_ROWS);
+    }
+    const prevCols = COLS, prevRows = ROWS; // a save that fails to load must not leave the board resized
+    try {
+    const s = W.newGame(int(o.sd, 1, 2147483646, 1), { cols, rows, vert, bare: true });
     s.wave = int(o.w, 1, 100000, 1);
     s.money = num(o.m, 0, 1e15, 0);
     s.barrels = int(o.b, 0, s.maxBarrels, s.maxBarrels);
@@ -963,9 +1026,12 @@
         if (!Array.isArray(a)) continue;
         const type = ENEMY_ORDER[int(a[0], 0, 99, -1)];
         if (!type) continue;
-        const x = num(a[2], -60, W.WORLD_W - 1, -30), y = num(a[3], 1, W.WORLD_H - 1, s.map.spawn.y);
-        if (x >= 0 && s.nav.block[cellAt(x, y)]) continue; // cannot be standing inside a wall
-        const e = mkEnemy(s, type, int(a[1], 1, 100000, s.wave), x, x < 0 ? s.map.spawn.y : y);
+        let x = num(a[2], -60, W.WORLD_W - 1, -30), y = num(a[3], -60, W.WORLD_H - 1, -30);
+        if (x < 0 || y < 0) { // still out beyond the gate: keep how far out, snap onto the approach line
+          const far = clamp(Math.max(-x, -y), 1, 60);
+          if (s.map.vert) { x = s.map.spawn.x; y = -far; } else { x = -far; y = s.map.spawn.y; }
+        } else if (s.nav.block[cellAt(x, y)]) continue; // cannot be standing inside a wall
+        const e = mkEnemy(s, type, int(a[1], 1, 100000, s.wave), x, y);
         e.hp = num(a[4], 1, e.maxHp, e.maxHp);
         e.slowT = num(a[5], 0, 10, 0); e.slowF = num(a[6], 0, 0.9, 0);
         e.poison = num(a[7], 0, 1e12, 0); e.poisonT = num(a[8], 0, 10, 0);
@@ -984,6 +1050,7 @@
     }
     if (o.ph === 2 || s.barrels + W.atRisk(s) <= 0) s.phase = 'over';
     return s;
+    } catch (err) { W.setBoard(prevCols, prevRows); throw err; }
   };
 
   const b64u = {

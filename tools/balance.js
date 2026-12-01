@@ -4,13 +4,14 @@
      line  never mazes: guns go next to the route, the route stays (nearly) straight
      maze  builds a serpentine of full-height wall columns from the gate side, guns set into the walls
 
-   Usage: node tools/balance.js [runs] [verbose] [line|maze|both]                                    */
+   Usage: node tools/balance.js [runs] [v|-] [line|maze|both] [board]
+   board is e.g. 34x17 for a wide screen or 14x23v for an upright phone (default 28x20).              */
 'use strict';
 globalThis.WL = {};
 require('../js/data.js');
 require('../js/sim.js');
 const W = globalThis.WL;
-const { TILE, COLS, ROWS } = W;
+const TILE = W.TILE;
 
 // rough "how many targets does one shot really hit" factors used by the bots' value estimate
 const MULT = { rattler: 1, boomer: 2.3, tar: 0, venom: 2.2, longshot: 1.15, scorcher: 2.6, lobber: 4, arc: 0.75 };
@@ -46,20 +47,22 @@ function nearest(smp, cx, cy) {
 }
 
 function run(seed, style, verbose) {
-  const s = W.newGame(seed);
+  const s = W.newGame(seed, BOARD);
   s.noFx = true;
   let smp = samples(s), leakedLast = false;
 
   // ---- maze plan: wall columns every third tile, gaps alternating top / bottom
   const plan = [];
   if (style === 'maze') {
-    for (let k = 0, x = 4; x <= s.map.depot.cx - 5; k++, x += 3) {
+    // walls run across the direction of travel: columns on a normal board, rows on an upright one
+    const vert = s.map.vert, across = vert ? W.COLS : W.ROWS, end = (vert ? s.map.depot.cy : s.map.depot.cx) - 5;
+    for (let k = 0, at = 4; at <= end; k++, at += 3) {
       const cells = [];
-      for (let y = 0; y < ROWS; y++) if (k % 2 === 0 ? y >= 2 : y < ROWS - 2) cells.push({ cx: x, cy: y, dead: false });
+      for (let t = 0; t < across; t++) if (k % 2 === 0 ? t >= 2 : t < across - 2) cells.push(vert ? { cx: t, cy: at, dead: false } : { cx: at, cy: t, dead: false });
       plan.push(cells);
     }
   }
-  const openCells = (col) => col.filter((c) => !c.dead && s.map.grid[c.cy * COLS + c.cx] === 0 && !W.towerAt(s, c.cx, c.cy));
+  const openCells = (col) => col.filter((c) => !c.dead && s.map.grid[c.cy * W.COLS + c.cx] === 0 && !W.towerAt(s, c.cx, c.cy));
   const activeCol = () => plan.find((col) => openCells(col).length > 0);
 
   // ---- where the next gun of a given type would go
@@ -69,8 +72,8 @@ function run(seed, style, verbose) {
     if (col) cand = openCells(col);
     else {
       cand = [];
-      for (let cy = 0; cy < ROWS; cy++) for (let cx = 0; cx < COLS; cx++) {
-        if (s.map.grid[cy * COLS + cx] !== 0 || W.towerAt(s, cx, cy)) continue;
+      for (let cy = 0; cy < W.ROWS; cy++) for (let cx = 0; cx < W.COLS; cx++) {
+        if (s.map.grid[cy * W.COLS + cx] !== 0 || W.towerAt(s, cx, cy)) continue;
         if (nearest(smp, cx, cy) < 30) continue; // never on the route itself: this style does not maze
         cand.push({ cx, cy });
       }
@@ -173,6 +176,8 @@ function run(seed, style, verbose) {
 const runs = Number(process.argv[2]) || 4;
 const verbose = process.argv[3] === 'v';
 const which = process.argv[4] || 'both';
+const bm = /^(\d+)x(\d+)(v?)$/.exec(process.argv[5] || '');
+const BOARD = bm ? { cols: +bm[1], rows: +bm[2], vert: bm[3] === 'v' } : {};
 for (const style of ['line', 'maze']) {
   if (which !== 'both' && which !== style) continue;
   const res = [];

@@ -2,11 +2,14 @@
 (function () {
   'use strict';
   const W = globalThis.WL;
-  const { TILE, COLS, ROWS, WORLD_W, WORLD_H, TOWERS, ENEMIES } = W;
+  const { TILE, TOWERS, ENEMIES } = W;
+  // the board size is set per run (W.setBoard), so these follow it
+  let COLS = W.COLS, ROWS = W.ROWS, WORLD_W = W.WORLD_W, WORLD_H = W.WORLD_H;
+  function syncBoard() { COLS = W.COLS; ROWS = W.ROWS; WORLD_W = W.WORLD_W; WORLD_H = W.WORLD_H; }
   const TAU = Math.PI * 2;
   const R = (W.Render = {});
-  const BGS = 2; // background is pre-rendered at 2x so zooming in stays crisp
-  const AREA = (WORLD_W * WORLD_H) / (1760 * 960); // detail counts below were tuned on a 1760 x 960 field
+  const BGS = 2;   // background is pre-rendered at 2x so zooming in stays crisp
+  const PAD = 80;  // desert drawn beyond the board edge, so a window that is not exactly board-shaped shows sand, not a bar
   let bg = null;
   const vfx = [], ground = [], parts = [];
   const P = { x: 0, y: 0, ax: 1, ay: 0 };
@@ -113,20 +116,22 @@
     c.fillStyle = 'rgba(0,0,0,0.28)'; rr(c, -51, -10, 110, 32, 4); c.fill();
     c.fillStyle = '#17140f';
     for (const [x, y] of [[-46, -19], [-46, 14], [-30, -19], [30, -18], [30, 13]]) { rr(c, x, y, 13, 5.5, 2); c.fill(); }
-    c.fillStyle = '#6a4a35'; rr(c, -56, -15, 74, 30, 3); c.fill(); c.strokeStyle = '#2e1f17'; c.lineWidth = 1.6; c.stroke();
-    c.strokeStyle = 'rgba(30,18,10,0.45)'; c.lineWidth = 1; c.beginPath();
+    // old leftovers: washed-out paint and dull brown rust, nothing bright
+    c.fillStyle = '#5d524a'; rr(c, -56, -15, 74, 30, 3); c.fill(); c.strokeStyle = '#27201c'; c.lineWidth = 1.6; c.stroke();
+    c.strokeStyle = 'rgba(28,22,18,0.45)'; c.lineWidth = 1; c.beginPath();
     for (let x = -50; x < 16; x += 7) { c.moveTo(x, -15); c.lineTo(x, 15); }
     c.stroke();
-    c.fillStyle = 'rgba(165,88,44,0.6)';
-    for (let i = 0; i < 6; i++) { ell(c, -52 + r() * 64, -11 + r() * 22, 3 + r() * 6, 2 + r() * 4); c.fill(); }
+    c.fillStyle = 'rgba(146,96,62,0.62)';
+    for (let i = 0; i < 9; i++) { ell(c, -52 + r() * 64, -11 + r() * 22, 3 + r() * 7, 2 + r() * 4); c.fill(); }
+    c.fillStyle = 'rgba(60,46,38,0.45)';
+    for (let i = 0; i < 4; i++) { ell(c, -50 + r() * 60, -10 + r() * 20, 2 + r() * 4, 1.5 + r() * 3); c.fill(); }
     c.fillStyle = '#1a120d'; c.beginPath(); c.moveTo(-22, -15); c.lineTo(-12, -6); c.lineTo(-16, 2); c.lineTo(-28, -3); c.lineTo(-30, -15); c.closePath(); c.fill(); // torn-open roof
     c.fillStyle = '#2b2622'; c.fillRect(18, -5, 7, 10);
-    c.fillStyle = '#7b3a26'; rr(c, 24, -14, 30, 28, 5); c.fill(); c.strokeStyle = '#2f130b'; c.lineWidth = 1.6; c.stroke();
-    c.fillStyle = '#93492f'; c.fillRect(27, -11, 13, 22);
-    c.fillStyle = '#16100c'; c.fillRect(42, -10.5, 5, 21);
-    c.fillStyle = '#8e9092'; c.fillRect(53, -11, 3, 22);
-    c.fillStyle = 'rgba(206,166,106,0.95)'; ell(c, -42, 13, 24, 8); c.fill(); ell(c, 44, -13, 17, 7); c.fill();
-    c.fillStyle = 'rgba(232,200,146,0.5)'; ell(c, -46, 11, 13, 3.5); c.fill();
+    c.fillStyle = '#62534a'; rr(c, 24, -14, 30, 28, 5); c.fill(); c.strokeStyle = '#27201c'; c.lineWidth = 1.6; c.stroke();
+    c.fillStyle = '#75655a'; c.fillRect(27, -11, 13, 22);
+    c.fillStyle = 'rgba(146,96,62,0.62)'; c.fillRect(27, -11, 7, 8); c.fillRect(33, 3, 7, 8);
+    c.fillStyle = '#16120f'; c.fillRect(42, -10.5, 5, 21);
+    c.fillStyle = '#77736d'; c.fillRect(53, -11, 3, 22);
     c.restore();
   }
   function drawShip(c, f, r) {
@@ -146,42 +151,44 @@
       c.closePath();
     };
     c.save(); c.translate(7, 11); hull(1); c.fillStyle = 'rgba(0,0,0,0.3)'; c.fill(); c.restore();
-    hull(1); c.fillStyle = '#4c261d'; c.fill(); c.strokeStyle = '#1f100c'; c.lineWidth = 2.5; c.stroke();
-    hull(0.9); c.fillStyle = '#6e3a2a'; c.fill();
-    hull(0.82); c.fillStyle = '#7d6652'; c.fill(); c.strokeStyle = 'rgba(30,18,12,0.5)'; c.lineWidth = 1.2; c.stroke();
+    // old leftovers: every colour is washed out, the rust is dull brown rather than red
+    hull(1); c.fillStyle = '#493a30'; c.fill(); c.strokeStyle = '#1c1714'; c.lineWidth = 2.5; c.stroke();
+    c.save(); hull(1); c.clip(); // streaks of rust running down the hull plating
+    c.fillStyle = 'rgba(146,96,62,0.62)';
+    for (let i = 0; i < 26; i++) { const x = -hl + r() * hl * 2; c.fillRect(x, r() < 0.5 ? -hw : hw - 9, 2 + r() * 6, 9); }
+    c.restore();
+    hull(0.9); c.fillStyle = '#5f4d40'; c.fill();
+    hull(0.82); c.fillStyle = '#70675d'; c.fill(); c.strokeStyle = 'rgba(28,22,18,0.5)'; c.lineWidth = 1.2; c.stroke();
     c.save(); hull(0.82); c.clip();
-    c.strokeStyle = 'rgba(40,26,16,0.28)'; c.lineWidth = 1; c.beginPath(); // deck plating
+    c.strokeStyle = 'rgba(36,28,22,0.28)'; c.lineWidth = 1; c.beginPath(); // deck plating
     for (let x = -hl; x < hl; x += 9) { c.moveTo(x, -hw); c.lineTo(x, hw); }
     c.stroke();
-    c.fillStyle = 'rgba(150,72,36,0.5)'; // rust
-    for (let i = 0; i < 16; i++) { ell(c, -hl + r() * hl * 2, -hw + r() * hw * 2, 4 + r() * 12, 2 + r() * 6); c.fill(); }
+    c.fillStyle = 'rgba(146,96,62,0.6)'; // rust
+    for (let i = 0; i < 32; i++) { ell(c, -hl + r() * hl * 2, -hw + r() * hw * 2, 4 + r() * 12, 2 + r() * 6); c.fill(); }
+    c.fillStyle = 'rgba(52,42,35,0.4)'; // grime
+    for (let i = 0; i < 9; i++) { ell(c, -hl + r() * hl * 2, -hw + r() * hw * 2, 3 + r() * 8, 2 + r() * 4); c.fill(); }
     c.restore();
     // cargo hatches
     for (const hx of [hl * 0.02, hl * 0.42]) {
-      c.fillStyle = '#93826e'; rr(c, hx - 2, -17, 30, 34, 2); c.fill();
-      c.fillStyle = '#241b15'; rr(c, hx + 1, -14, 24, 28, 2); c.fill();
-      c.strokeStyle = 'rgba(150,130,105,0.5)'; c.lineWidth = 1; c.beginPath(); c.moveTo(hx + 13, -14); c.lineTo(hx + 13, 14); c.stroke();
+      c.fillStyle = '#847a6f'; rr(c, hx - 2, -17, 30, 34, 2); c.fill();
+      c.fillStyle = '#1f1a17'; rr(c, hx + 1, -14, 24, 28, 2); c.fill();
+      c.strokeStyle = 'rgba(132,122,110,0.5)'; c.lineWidth = 1; c.beginPath(); c.moveTo(hx + 13, -14); c.lineTo(hx + 13, 14); c.stroke();
     }
     // superstructure and funnel at the stern
     c.fillStyle = 'rgba(0,0,0,0.3)'; rr(c, -hl + 17, -19, 46, 46, 3); c.fill();
-    c.fillStyle = '#a79d8c'; rr(c, -hl + 13, -24, 46, 46, 3); c.fill(); c.strokeStyle = '#4a4238'; c.lineWidth = 1.5; c.stroke();
-    c.fillStyle = '#c2b8a6'; rr(c, -hl + 18, -19, 30, 36, 2); c.fill();
-    c.fillStyle = '#1c1611';
+    c.fillStyle = '#8b847a'; rr(c, -hl + 13, -24, 46, 46, 3); c.fill(); c.strokeStyle = '#443d36'; c.lineWidth = 1.5; c.stroke();
+    c.fillStyle = '#9f978c'; rr(c, -hl + 18, -19, 30, 36, 2); c.fill();
+    c.fillStyle = '#1b1613';
     for (let y = -15; y <= 11; y += 8.5) c.fillRect(-hl + 51, y, 5, 5.5);
-    c.fillStyle = 'rgba(150,72,36,0.55)'; c.fillRect(-hl + 14, 9, 16, 9); c.fillRect(-hl + 36, -22, 12, 6);
-    c.fillStyle = '#3a3430'; circ(c, -hl + 31, -1, 10); c.fill(); c.strokeStyle = '#8a2a1c'; c.lineWidth = 3; c.stroke();
-    c.fillStyle = '#100d0b'; circ(c, -hl + 31, -1, 5.5); c.fill();
+    c.fillStyle = 'rgba(146,96,62,0.62)'; c.fillRect(-hl + 14, 9, 16, 9); c.fillRect(-hl + 36, -22, 12, 6); c.fillRect(-hl + 20, -19, 9, 12); c.fillRect(-hl + 42, 6, 6, 11);
+    c.fillStyle = '#38332f'; circ(c, -hl + 31, -1, 10); c.fill(); c.strokeStyle = '#66503f'; c.lineWidth = 3; c.stroke();
+    c.fillStyle = '#100e0c'; circ(c, -hl + 31, -1, 5.5); c.fill();
     // broken mast lying across the foredeck
     c.strokeStyle = 'rgba(0,0,0,0.3)'; c.lineWidth = 4; c.beginPath(); c.moveTo(hl - 66, -9); c.lineTo(hl - 22, 15); c.stroke();
-    c.strokeStyle = '#5a4a3c'; c.lineWidth = 3.2; c.beginPath(); c.moveTo(hl - 68, -12); c.lineTo(hl - 24, 12); c.stroke();
-    c.fillStyle = '#2a211b'; circ(c, hl - 68, -12, 4.2); c.fill();
+    c.strokeStyle = '#51473f'; c.lineWidth = 3.2; c.beginPath(); c.moveTo(hl - 68, -12); c.lineTo(hl - 24, 12); c.stroke();
+    c.fillStyle = '#27211d'; circ(c, hl - 68, -12, 4.2); c.fill();
     // hull breach
     c.fillStyle = '#140e0b'; c.beginPath(); c.moveTo(-hl * 0.32, hw); c.lineTo(-hl * 0.26, hw - 13); c.lineTo(-hl * 0.14, hw - 8); c.lineTo(-hl * 0.08, hw - 16); c.lineTo(0, hw); c.closePath(); c.fill();
-    // the desert is swallowing it: dunes over the bow and along one flank
-    c.fillStyle = 'rgba(205,165,104,0.97)';
-    ell(c, hl - 12, hw - 12, 44, 17); c.fill(); ell(c, -hl * 0.5, hw + 3, 56, 13); c.fill(); ell(c, hl * 0.2, -hw - 3, 44, 10); c.fill(); ell(c, -hl - 2, -hw + 8, 16, 22); c.fill();
-    c.fillStyle = 'rgba(233,202,148,0.5)';
-    ell(c, hl - 16, hw - 16, 26, 7); c.fill(); ell(c, -hl * 0.5, hw, 34, 5); c.fill(); ell(c, hl * 0.2, -hw - 4, 26, 4); c.fill();
     c.restore();
   }
   function drawFeature(c, f) {
@@ -235,12 +242,11 @@
       case 'wreck': {
         c.rotate((r() - 0.5) * 1.8);
         c.fillStyle = 'rgba(0,0,0,0.28)'; rr(c, -13, -6, 30, 18, 3); c.fill();
-        c.fillStyle = '#6c4630'; rr(c, -15, -9, 30, 18, 3); c.fill(); c.strokeStyle = '#38241a'; c.lineWidth = 1.5; c.stroke();
-        c.fillStyle = '#2a1b13'; c.fillRect(-7, -7, 11, 14);
-        c.fillStyle = '#87583a'; c.fillRect(6, -7, 7, 14);
-        c.fillStyle = 'rgba(160,100,55,0.7)';
-        for (let i = 0; i < 4; i++) { circ(c, -13 + r() * 26, -7 + r() * 14, 1 + r() * 2); c.fill(); }
-        c.fillStyle = 'rgba(205,165,105,0.85)'; ell(c, -11, 8, 10, 4); c.fill();
+        c.fillStyle = '#5e5148'; rr(c, -15, -9, 30, 18, 3); c.fill(); c.strokeStyle = '#27201c'; c.lineWidth = 1.5; c.stroke();
+        c.fillStyle = '#1f1a17'; c.fillRect(-7, -7, 11, 14);
+        c.fillStyle = '#74655a'; c.fillRect(6, -7, 7, 14);
+        c.fillStyle = 'rgba(146,96,62,0.7)';
+        for (let i = 0; i < 6; i++) { circ(c, -13 + r() * 26, -7 + r() * 14, 1 + r() * 2.4); c.fill(); }
         break;
       }
       case 'tires': {
@@ -266,7 +272,10 @@
   }
 
   function drawGate(c, map) {
-    const y = map.spawn.y;
+    // drawn for a gate on the left edge; a vertical board swaps x and y, which puts it on the top edge
+    c.save();
+    if (map.vert) c.transform(0, 1, 1, 0, map.spawn.x, 0); else c.translate(0, map.spawn.y);
+    const y = 0;
     c.strokeStyle = '#7a1f16'; c.lineWidth = 3; c.setLineDash([7, 5]);
     c.beginPath(); c.moveTo(13, y - 25); c.lineTo(13, y + 25); c.stroke(); c.setLineDash([]);
     for (const sy of [-1, 1]) {
@@ -284,6 +293,7 @@
       c.fillStyle = '#1c130d'; circ(c, 0, 0, 2.5); c.fill();
       c.restore();
     }
+    c.restore();
   }
 
   function depotWall(c, x, y, S) {
@@ -299,28 +309,36 @@
     c.fillStyle = 'rgba(0,0,0,0.25)'; rr(c, x - S + 4, y - S + 6, S * 2, S * 2, 10); c.fill();
     c.fillStyle = '#8c6b44'; rr(c, x - S, y - S, S * 2, S * 2, 10); c.fill();
     for (let i = 0; i < 7; i++) { c.fillStyle = 'rgba(30,20,15,0.22)'; ell(c, x - 40 + r() * 80, y - 40 + r() * 80, 4 + r() * 9, 3 + r() * 6); c.fill(); }
+    // wall with its door on the west side; a vertical board swaps x and y, which turns the door to the north
+    c.save();
+    if (map.vert) c.transform(0, 1, 1, 0, x, y); else c.translate(x, y);
     c.lineCap = 'butt';
-    depotWall(c, x, y, S); c.strokeStyle = '#33231a'; c.lineWidth = 10; c.stroke();
-    depotWall(c, x, y, S); c.strokeStyle = '#74503a'; c.lineWidth = 6; c.setLineDash([6, 3]); c.stroke(); c.setLineDash([]);
+    depotWall(c, 0, 0, S); c.strokeStyle = '#33231a'; c.lineWidth = 10; c.stroke();
+    depotWall(c, 0, 0, S); c.strokeStyle = '#74503a'; c.lineWidth = 6; c.setLineDash([6, 3]); c.stroke(); c.setLineDash([]);
     for (const [px, py] of [[-S, -S], [S, -S], [S, S], [-S, S], [-S, -24], [-S, 24]]) {
-      c.fillStyle = '#2a1c14'; circ(c, x + px, y + py, 7); c.fill();
-      c.fillStyle = '#8e9092'; circ(c, x + px, y + py, 3.5); c.fill();
+      c.fillStyle = '#2a1c14'; circ(c, px, py, 7); c.fill();
+      c.fillStyle = '#8e9092'; circ(c, px, py, 3.5); c.fill();
     }
+    c.restore();
     c.fillStyle = 'rgba(45,28,16,0.6)'; c.font = 'bold 13px Impact, "Arial Narrow", sans-serif'; c.textAlign = 'center';
-    c.fillText('F U E L', x + 6, y - S + 22);
+    if (map.vert) c.fillText('F U E L', x, y + S - 9); else c.fillText('F U E L', x + 6, y - S + 22);
   }
 
   R.buildBackground = function (map) {
+    syncBoard();
+    const FW = WORLD_W + PAD * 2, FH = WORLD_H + PAD * 2; // the painted area: the board plus a margin of open desert
+    const AREA = (FW * FH) / (1760 * 960);               // detail counts below were tuned on a 1760 x 960 field
     bg = document.createElement('canvas');
-    bg.width = WORLD_W * BGS; bg.height = WORLD_H * BGS;
+    bg.width = FW * BGS; bg.height = FH * BGS;
     const c = bg.getContext('2d');
-    c.scale(BGS, BGS);
+    c.scale(BGS, BGS); c.translate(PAD, PAD);
     const r = W.rng(map.seed + 99);
-    const g = c.createLinearGradient(0, 0, WORLD_W, WORLD_H);
+    const rx = () => -PAD + r() * FW, ry = () => -PAD + r() * FH;
+    const g = c.createLinearGradient(-PAD, -PAD, WORLD_W + PAD, WORLD_H + PAD);
     g.addColorStop(0, '#d3aa69'); g.addColorStop(0.5, '#c79b5c'); g.addColorStop(1, '#b98a4e');
-    c.fillStyle = g; c.fillRect(0, 0, WORLD_W, WORLD_H);
+    c.fillStyle = g; c.fillRect(-PAD, -PAD, FW, FH);
     for (let i = 0; i < 170 * AREA; i++) {
-      const x = r() * WORLD_W, y = r() * WORLD_H, rad = 50 + r() * 210;
+      const x = rx(), y = ry(), rad = 50 + r() * 210;
       const gg = c.createRadialGradient(x, y, 0, x, y, rad);
       gg.addColorStop(0, r() < 0.5 ? 'rgba(242,214,156,0.17)' : 'rgba(108,68,28,0.14)');
       gg.addColorStop(1, 'rgba(0,0,0,0)');
@@ -328,7 +346,7 @@
     }
     c.lineWidth = 1.2; c.lineCap = 'round';
     for (let i = 0; i < 110 * AREA; i++) {
-      const x = r() * WORLD_W, y = r() * WORLD_H, len = 60 + r() * 240, amp = 2 + r() * 4, ph = r() * 6;
+      const x = rx(), y = ry(), len = 60 + r() * 240, amp = 2 + r() * 4, ph = r() * 6;
       for (const [oy, col] of [[0, 'rgba(255,236,192,0.17)'], [2.5, 'rgba(90,55,20,0.12)']]) {
         c.beginPath();
         for (let k = 0; k <= len; k += 8) { const yy = y + oy + Math.sin(k / 22 + ph) * amp; if (k) c.lineTo(x + k, yy); else c.moveTo(x + k, yy); }
@@ -337,11 +355,11 @@
     }
     for (let i = 0; i < 15000 * AREA; i++) {
       c.fillStyle = r() < 0.5 ? 'rgba(80,50,20,0.17)' : 'rgba(255,240,200,0.17)';
-      c.fillRect(r() * WORLD_W, r() * WORLD_H, 1 + r() * 1.5, 1 + r() * 1.5);
+      c.fillRect(rx(), ry(), 1 + r() * 1.5, 1 + r() * 1.5);
     }
     c.strokeStyle = 'rgba(70,42,18,0.3)'; c.lineWidth = 1;
     for (let i = 0; i < 34 * AREA; i++) { // dry cracks
-      let x = r() * WORLD_W, y = r() * WORLD_H;
+      const x = rx(), y = ry();
       for (let b = 0; b < 3; b++) {
         let a = r() * TAU, px = x, py = y;
         c.beginPath(); c.moveTo(px, py);
@@ -353,9 +371,15 @@
     for (const d of map.decor) drawDecor(c, d);
     drawGate(c, map);
     drawDepot(c, map, r);
-    const vg = c.createRadialGradient(WORLD_W / 2, WORLD_H / 2, WORLD_H * 0.5, WORLD_W / 2, WORLD_H / 2, WORLD_W * 0.72);
-    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(60,30,10,0.28)');
-    c.fillStyle = vg; c.fillRect(0, 0, WORLD_W, WORLD_H);
+    // the margin is out of bounds: a shade darker, with a faint line where the board ends
+    c.fillStyle = 'rgba(52,28,10,0.3)';
+    c.fillRect(-PAD, -PAD, FW, PAD); c.fillRect(-PAD, WORLD_H, FW, PAD);
+    c.fillRect(-PAD, 0, PAD, WORLD_H); c.fillRect(WORLD_W, 0, PAD, WORLD_H);
+    c.strokeStyle = 'rgba(60,34,14,0.35)'; c.lineWidth = 2; c.setLineDash([10, 8]); c.strokeRect(0, 0, WORLD_W, WORLD_H); c.setLineDash([]);
+    const big = Math.max(WORLD_W, WORLD_H), small = Math.min(WORLD_W, WORLD_H);
+    const vg = c.createRadialGradient(WORLD_W / 2, WORLD_H / 2, small * 0.5, WORLD_W / 2, WORLD_H / 2, big * 0.75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(60,30,10,0.26)');
+    c.fillStyle = vg; c.fillRect(-PAD, -PAD, FW, FH);
   };
   R.reset = function () { vfx.length = 0; ground.length = 0; parts.length = 0; };
 
@@ -447,20 +471,32 @@
       }
     },
   };
+  // A wall of sandbags: two courses of fat burlap sacks, the top one offset like brickwork.
+  function sandbag(c, x, y, w, h, shade) {
+    c.fillStyle = 'rgba(0,0,0,0.22)'; rr(c, x + 1, y + 2, w, h, h * 0.45); c.fill();
+    c.fillStyle = shade; rr(c, x, y, w, h, h * 0.45); c.fill();
+    c.strokeStyle = 'rgba(70,50,26,0.75)'; c.lineWidth = 1.1; c.stroke();
+    c.strokeStyle = 'rgba(255,240,205,0.35)'; c.lineWidth = 1.2; c.lineCap = 'round'; // light catching the top of the sack
+    c.beginPath(); c.moveTo(x + w * 0.22, y + h * 0.3); c.lineTo(x + w * 0.7, y + h * 0.3); c.stroke();
+    c.strokeStyle = 'rgba(70,50,26,0.5)'; c.lineWidth = 1; // tied-off ends
+    c.beginPath(); c.moveTo(x + 2.5, y + h * 0.3); c.lineTo(x + 2.5, y + h * 0.7); c.moveTo(x + w - 2.5, y + h * 0.3); c.lineTo(x + w - 2.5, y + h * 0.7); c.stroke();
+  }
   function drawWall(c, tw) {
-    const v = (((tw.cx || 0) * 7 + (tw.cy || 0) * 13) % 4 + 4) % 4;
-    c.fillStyle = 'rgba(0,0,0,0.3)'; rr(c, -16, -14, 36, 36, 5); c.fill();
-    c.fillStyle = '#4a4138'; rr(c, -18.5, -18.5, 37, 37, 5); c.fill(); c.strokeStyle = '#1f1812'; c.lineWidth = 1.6; c.stroke();
-    c.fillStyle = v % 2 ? '#7a6a58' : '#70757a'; c.fillRect(-14.5, -14.5, 29, 29);
-    c.strokeStyle = 'rgba(20,14,9,0.4)'; c.lineWidth = 1; c.beginPath();
-    for (let x = -10; x <= 10; x += 5) { c.moveTo(x, -14.5); c.lineTo(x, 14.5); }
-    c.stroke();
-    c.fillStyle = 'rgba(165,82,40,0.6)'; c.fillRect(-14.5, v * 5 - 12, 10, 6); c.fillRect(3, 7 - v * 4, 9, 5);
-    c.strokeStyle = '#2a2420'; c.lineWidth = 2.6; c.lineCap = 'butt';
-    c.beginPath(); c.moveTo(-14.5, -14.5); c.lineTo(14.5, 14.5); c.moveTo(14.5, -14.5); c.lineTo(-14.5, 14.5); c.stroke();
-    c.fillStyle = '#c3c6c9';
-    for (const [x, y] of [[-12, -12], [12, -12], [12, 12], [-12, 12], [0, 0]]) { circ(c, x, y, 1.7); c.fill(); }
-    if (v === 3) { c.fillStyle = '#1d1a18'; circ(c, 8, -8, 6); c.fill(); c.fillStyle = '#4a4138'; circ(c, 8, -8, 2.6); c.fill(); }
+    const v = ((((tw.cx || 0) * 7 + (tw.cy || 0) * 13) % 4) + 4) % 4;
+    const tones = ['#b89a68', '#c2a674', '#ad8f5f', '#bb9f6e'];
+    c.fillStyle = 'rgba(0,0,0,0.28)'; rr(c, -16, -13, 36, 35, 6); c.fill();
+    c.fillStyle = '#7d6744'; rr(c, -18.5, -18.5, 37, 37, 6); c.fill(); // the packed base the sacks sit on
+    // bottom course: three rows of two sacks filling the tile
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 2; col++) sandbag(c, -18 + col * 18, -18 + row * 12, 18, 12.5, tones[(v + row + col) % 4]);
+    }
+    // top course, offset by half a sack so the joints do not line up
+    for (let row = 0; row < 2; row++) {
+      sandbag(c, -9, -13.5 + row * 12, 18, 12.5, tones[(v + row + 2) % 4]);
+      sandbag(c, -19, -13.5 + row * 12, 9.5, 12.5, tones[(v + row + 1) % 4]);
+      sandbag(c, 9.5, -13.5 + row * 12, 9.5, 12.5, tones[(v + row + 3) % 4]);
+    }
+    if (v === 1) { c.fillStyle = 'rgba(92,66,36,0.45)'; ell(c, 4, 2, 5, 3); c.fill(); } // a patch
   }
   // A piece as it stands on the map: tile-sized slab of junk under every gun (so a row of towers reads as
   // the wall it is), then the sprite scaled up to fill the tile.
@@ -789,12 +825,12 @@
     c.fillStyle = 'rgba(0,0,0,0.25)'; ell(c, x + 2, y + 4, 16, 11); c.fill();
     for (let i = 0; i < 6; i++) {
       const a = sd + i * 1.9, r = 5 + ((sd * 7 + i * 3) % 6);
-      c.fillStyle = i % 2 ? '#5b5148' : '#6f7275';
+      c.fillStyle = i % 2 ? '#b89a68' : '#8a7350';
       c.save(); c.translate(x + Math.cos(a) * 8, y + Math.sin(a) * 7); c.rotate(a);
-      c.fillRect(-r, -r * 0.5, r * 2, r); c.strokeStyle = '#231b15'; c.lineWidth = 1; c.strokeRect(-r, -r * 0.5, r * 2, r);
+      rr(c, -r, -r * 0.5, r * 2, r, r * 0.4); c.fill(); c.strokeStyle = 'rgba(70,50,26,0.7)'; c.lineWidth = 1; c.stroke();
       c.restore();
     }
-    c.fillStyle = 'rgba(160,80,40,0.6)'; circ(c, x - 3, y + 2, 3); c.fill();
+    c.fillStyle = 'rgba(214,180,124,0.8)'; ell(c, x - 2, y + 3, 9, 5); c.fill();
   }
   function barrel(c, x, y, r) {
     c.fillStyle = 'rgba(0,0,0,0.3)'; circ(c, x + r * 0.2, y + r * 0.3, r); c.fill();
@@ -810,7 +846,7 @@
     c.fillText(txt, x, y + 0.4);
   }
   function drawBarrels(c, s, clock) {
-    const x0 = s.map.depot.x + 6, y0 = s.map.depot.y + 8, risk = W.atRisk(s);
+    const x0 = s.map.depot.x + (s.map.vert ? 0 : 6), y0 = s.map.depot.y + (s.map.vert ? 0 : 8), risk = W.atRisk(s);
     const p = 0.5 + 0.5 * Math.sin(clock * 7);
     for (let i = 0; i < s.maxBarrels; i++) {
       const x = x0 + ((i % 5) - 2) * 19, y = y0 + (((i / 5) | 0) - 1.5) * 19;
@@ -932,12 +968,13 @@
   const ghost = { type: null, angle: -0.5, flash: 0, down: 0, lv: [0, 0, 0, 0, 0], hp: 1, s: null };
   R.draw = function (c, s, G, dt, clock) {
     const v = G.view, k = v.z * G.dpr;
+    syncBoard();
     consume(s);
     advance(dt);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = '#5a4226'; c.fillRect(0, 0, c.canvas.width, c.canvas.height); // open desert beyond the map edge
     c.setTransform(k, 0, 0, k, -v.x * k, -v.y * k);
-    c.drawImage(bg, 0, 0, WORLD_W, WORLD_H);
+    c.drawImage(bg, -PAD, -PAD, WORLD_W + PAD * 2, WORLD_H + PAD * 2);
 
     drawGround(c);
     // while a piece is being placed, show the route as it would become
