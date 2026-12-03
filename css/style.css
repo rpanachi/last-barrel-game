@@ -233,10 +233,20 @@ kbd {
   .card { min-width: 66px; }
   .card .nm { font-size: 10.5px; letter-spacing: .03em; }
   .card kbd { display: none; }
-  #panel { left: 6px; right: 6px; top: auto; bottom: 6px; width: auto; max-height: 62%; }
+  #panel { left: 6px; right: 6px; top: auto; bottom: 6px; width: auto; max-height: 64%; z-index: 6; padding: 6px 8px 8px; }
+  #panel .plabel { margin-top: 6px; }
+  #panel .plabel em { display: none; }
+  .ups { grid-template-columns: 1fr 1fr; }
+  .up { grid-template-columns: 1fr auto; padding: 4px 6px; }
+  .up kbd { display: none; }
+  .up .un { font-size: 12px; }
+  .up .ue { grid-column: 1; }
+  .up .uc { grid-column: 2; }
+  .prow { margin-top: 6px; }
   #preview { padding: 4px 7px 5px; }
   #toast { font-size: 13px; white-space: normal; bottom: 12px; }
-  #pausebadge { font-size: 18px; padding: 6px 14px 4px; bottom: 50%; }
+  #pausebadge { font-size: 14px; padding: 4px 10px 3px; bottom: auto; top: 8px; left: auto; right: 8px; transform: none; }
+  #pausebadge small { display: none; }
   .modal { padding: 14px 14px 12px; }
   .modal h1 { font-size: 34px; }
   .modal p, .modal li { font-size: 12.5px; }

@@ -369,7 +369,7 @@
     '<span><kbd>1</kbd>–<kbd>9</kbd></span><span>pick a wall or tower</span><span><kbd>Space</kbd></span><span>pause / resume</span>' +
     '<span><kbd>N</kbd></span><span>send next wave</span><span><kbd>F</kbd></span><span>game speed</span>' +
     '<span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd></span><span>upgrade selected</span><span><kbd>X</kbd></span><span>sell selected</span>' +
-    '<span>Wheel / drag</span><span>zoom / pan (drag lays walls)</span><span><kbd>Shift</kbd>+click</span><span>build several / upgrade ×10</span>' +
+    '<span>Wheel or pinch / drag</span><span>zoom / pan (drag lays walls)</span><span><kbd>Shift</kbd>+click</span><span>build several / upgrade ×10</span>' +
     '</div>';
   function openModal(name, html) {
     if (!G.modal) G.wasPaused = G.paused;
@@ -501,20 +501,53 @@
     for (let i = 1; i <= n && G.placing === 'wall'; i++) tryPlace(Math.round(x0 + ((cx - x0) * i) / n), Math.round(y0 + ((cy - y0) * i) / n), true, true);
     drag.lx = cx; drag.ly = cy;
   }
+  // Touch: two fingers pinch-zoom and pan the map. `touches` holds every finger currently on the canvas.
+  const touches = new Map();
+  let pinch = null;
+  function pinchStart() {
+    const [a, b] = [...touches.values()];
+    const r = canvas.getBoundingClientRect();
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+    pinch = { d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), z0: G.view.z, wx: mx / G.view.z + G.view.x, wy: my / G.view.z + G.view.y };
+    drag = null; G.hover = null; // whatever the first finger was doing (panning, laying sandbags) is off
+    canvas.classList.remove('grab');
+  }
+  function pinchMove() {
+    const [a, b] = [...touches.values()];
+    const r = canvas.getBoundingClientRect(), v = G.view;
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+    v.z = clamp(pinch.z0 * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d0), G.minZ, 3);
+    v.x = pinch.wx - mx / v.z; v.y = pinch.wy - my / v.z; // the spot that was between the fingers stays between them
+    G.fit = v.z <= G.minZ * 1.001;
+    clampView();
+  }
   canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, y: e.clientY, vx: G.view.x, vy: G.view.y, moved: e.button !== 0, btn: e.button, paint: false, lx: 0, ly: 0 };
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+    if (e.pointerType === 'touch') {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) { pinchStart(); return; }
+      if (touches.size > 2) return;
+    }
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: G.view.x, vy: G.view.y, moved: e.button !== 0, btn: e.button, paint: false, pending: false, lx: 0, ly: 0 };
     if (e.button === 0 && G.placing === 'wall' && !G.modal) {
       setHover(e);
       drag.paint = true; drag.lx = G.hover.cx; drag.ly = G.hover.cy;
-      tryPlace(G.hover.cx, G.hover.cy, true, false);
+      // a finger may be the first half of a pinch, so its sandbag waits until the finger moves on or lifts
+      if (e.pointerType === 'touch') drag.pending = true;
+      else tryPlace(G.hover.cx, G.hover.cy, true, false);
     }
   });
   canvas.addEventListener('pointermove', (e) => {
+    const t = e.pointerType === 'touch' ? touches.get(e.pointerId) : null;
+    if (t) { t.x = e.clientX; t.y = e.clientY; }
+    if (pinch) { if (touches.size >= 2) pinchMove(); return; }
     setHover(e);
-    if (!drag) return;
+    if (!drag || drag.id !== e.pointerId) return;
     if (drag.paint) {
-      if (G.hover.cx !== drag.lx || G.hover.cy !== drag.ly) paintTo(G.hover.cx, G.hover.cy);
+      if (G.hover.cx !== drag.lx || G.hover.cy !== drag.ly) {
+        if (drag.pending) { drag.pending = false; tryPlace(drag.lx, drag.ly, true, true); }
+        if (G.placing === 'wall') paintTo(G.hover.cx, G.hover.cy);
+      }
       return;
     }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -526,16 +559,30 @@
       clampView();
     }
   });
-  canvas.addEventListener('pointerup', (e) => {
+  function pointerEnd(e, cancelled) {
+    if (e.pointerType === 'touch') {
+      touches.delete(e.pointerId);
+      if (pinch) {
+        if (touches.size >= 2) { pinchStart(); return; } // three fingers were down: carry on with the two that remain
+        pinch = null;
+        // a finger still down carries on as a pan; it never counts as a tap
+        const rest = [...touches.entries()][0];
+        drag = rest ? { id: rest[0], x: rest[1].x, y: rest[1].y, vx: G.view.x, vy: G.view.y, moved: true, panned: true, btn: 0, paint: false, pending: false, lx: 0, ly: 0 } : null;
+        return;
+      }
+    }
     const d = drag;
+    if (!d || d.id !== e.pointerId) return;
     drag = null;
     canvas.classList.remove('grab');
-    if (!d || G.modal || d.paint) return;
+    if (cancelled || G.modal) return;
+    if (d.paint) { if (d.pending) tryPlace(d.lx, d.ly, true, false); return; }
     if (d.btn === 0 && !d.moved) clickWorld(e);
     else if (d.btn === 2 && !d.panned) { if (G.placing) G.placing = null; else select(null); }
-  });
-  canvas.addEventListener('pointercancel', () => { drag = null; canvas.classList.remove('grab'); });
-  canvas.addEventListener('pointerleave', () => { if (!drag) G.hover = null; });
+  }
+  canvas.addEventListener('pointerup', (e) => pointerEnd(e, false));
+  canvas.addEventListener('pointercancel', (e) => pointerEnd(e, true));
+  canvas.addEventListener('pointerleave', () => { if (!drag && !pinch) G.hover = null; });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
