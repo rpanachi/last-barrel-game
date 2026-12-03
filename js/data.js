@@ -129,16 +129,16 @@
       res: { bullet: 0.5, fire: 0.75, pierce: 1.5 },
     },
     biker: {
-      name: 'Biker', note: 'Very fast, drops its rider', hp: 70, speed: 150, bounty: 8, steal: 1, r: 9, lane: 9, cost: 2.6, unlock: 7,
+      name: 'Biker', note: 'Very fast, drops its rider', hp: 62, speed: 150, bounty: 8, steal: 1, r: 9, lane: 9, cost: 2.6, unlock: 7,
       vehicle: true, spawn: [['scav', 1]], res: { toxic: 0.25, shock: 1.5 },
     },
     buggy: {
-      name: 'Buggy', note: 'Tough car, 2 occupants', hp: 270, speed: 88, bounty: 18, steal: 2, r: 14, lane: 5, cost: 6.5, unlock: 9,
+      name: 'Buggy', note: 'Tough car, 2 occupants', hp: 235, speed: 88, bounty: 18, steal: 2, r: 14, lane: 5, cost: 6.5, unlock: 9,
       vehicle: true, spawn: [['scav', 2]], res: { toxic: 0.25, bullet: 0.7, blast: 1.25, shock: 1.5 },
     },
     hauler: {
-      name: 'Hauler', note: 'Armored rig with a gun turret', hp: 1150, speed: 42, bounty: 55, steal: 4, r: 22, lane: 2, cost: 24, unlock: 14,
-      vehicle: true, spawn: [['scav', 3], ['brute', 1]], ranged: { dmg: 14, rate: 1, range: 170, ammo: 18 },
+      name: 'Hauler', note: 'Armored rig with a gun turret', hp: 980, speed: 42, bounty: 55, steal: 4, r: 22, lane: 2, cost: 24, unlock: 14,
+      vehicle: true, spawn: [['scav', 3], ['brute', 1]], ranged: { dmg: 9, rate: 1, range: 170, ammo: 18 },
       res: { toxic: 0.2, bullet: 0.5, fire: 0.8, blast: 1.25, pierce: 1.25, shock: 1.5 },
     },
     warlord: {
@@ -146,8 +146,8 @@
       res: { bullet: 0.6, pierce: 1.4 }, slowRes: 0.5,
     },
     dread: {
-      name: 'Dreadnought', note: 'Boss rig', hp: 1200, speed: 32, bounty: 220, steal: 5, r: 30, lane: 0, boss: 2,
-      vehicle: true, spawn: [['brute', 2], ['scav', 4]], ranged: { dmg: 20, rate: 1.4, range: 200, ammo: 40 },
+      name: 'Dreadnought', note: 'Boss rig', hp: 1000, speed: 32, bounty: 220, steal: 5, r: 30, lane: 0, boss: 2,
+      vehicle: true, spawn: [['brute', 2], ['scav', 4]], ranged: { dmg: 12, rate: 1.4, range: 200, ammo: 40 },
       res: { toxic: 0.2, bullet: 0.5, fire: 0.8, shock: 1.3, pierce: 1.25 }, slowRes: 0.4,
     },
   };

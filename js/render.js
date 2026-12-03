@@ -997,10 +997,12 @@
     drawDrops(c, s);
 
     const t = s.time;
+    // a group selection, or what the selection box being dragged would pick
+    const pickList = G.box ? G.box.tws : G.multi, pick = pickList && pickList.length ? new Set(pickList) : null;
     for (const tw of s.towers) {
       c.save(); c.translate(tw.x, tw.y);
       drawPlaced(c, tw, t, false);
-      if (G.sel === tw) { c.strokeStyle = '#ffd76a'; c.lineWidth = 2.5; rr(c, -22, -22, 44, 44, 7); c.stroke(); }
+      if (G.sel === tw || (pick && pick.has(tw))) { c.strokeStyle = '#ffd76a'; c.lineWidth = 2.5; rr(c, -22, -22, 44, 44, 7); c.stroke(); }
       c.restore();
       if (tw.down > 0 && Math.random() < dt * 5) puff(tw.x, tw.y - 4, 1, 1, 5);
     }
@@ -1038,6 +1040,12 @@
       c.save(); c.translate(x, y); c.globalAlpha = 0.75; drawPlaced(c, ghost, t, true); c.restore();
     } else if (hv && hv.tw && hv.tw !== G.sel && !hv.tw.sold) {
       rangeRing(c, hv.tw.x, hv.tw.y, hv.tw.s, true);
+    }
+    if (G.box) {
+      const b = G.box, x = Math.min(b.x0, b.x1), y = Math.min(b.y0, b.y1), w = Math.abs(b.x1 - b.x0), h = Math.abs(b.y1 - b.y0);
+      c.fillStyle = 'rgba(255,215,106,0.12)'; c.fillRect(x, y, w, h);
+      c.strokeStyle = 'rgba(255,215,106,0.95)'; c.lineWidth = 1.5 / v.z; c.setLineDash([6 / v.z, 4 / v.z]);
+      c.strokeRect(x, y, w, h); c.setLineDash([]);
     }
     drawTexts(c);
   };

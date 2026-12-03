@@ -12,7 +12,7 @@
 
   const G = {
     state: null, started: false, paused: false, wasPaused: false, speed: 1, auto: false, autoT: 0, acc: 0,
-    placing: null, sel: null, hover: null, modal: null, overShown: false,
+    placing: null, sel: null, multi: null, box: null, hover: null, modal: null, overShown: false,
     view: { x: 0, y: 0, z: 1 }, dpr: 1, cw: 1, ch: 1, minZ: 1, fit: true,
   };
   W.G = G; // handy in the console
@@ -154,13 +154,102 @@
       default: return d.cone ? Math.round((st.cone * 360) / Math.PI) + '°' : d.chains ? st.chains + ' jumps' : String(Math.round(st.splash));
     }
   }
+  const setT = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+  // G.sel is the one piece the panel is about; G.multi is a group of two or more guns picked together.
+  const isGun = (tw) => W.TOWERS[tw.type].kind !== 'wall';
   function select(tw) {
-    G.sel = tw || null;
+    G.sel = tw || null; G.multi = null;
     if (tw) G.placing = null;
     buildPanel();
   }
+  // Walls never join a group: there is nothing on them to upgrade.
+  function selectMany(list) {
+    list = list.filter((tw) => !tw.sold && isGun(tw));
+    if (list.length < 2) { select(list[0] || null); return; }
+    G.sel = null; G.multi = list; G.placing = null;
+    buildPanel();
+  }
+  const picked = () => (G.multi ? G.multi.slice() : G.sel && isGun(G.sel) ? [G.sel] : []);
+  function togglePick(tw) {
+    const list = picked(), i = list.indexOf(tw);
+    if (i >= 0) list.splice(i, 1); else list.push(tw);
+    selectMany(list);
+  }
+  // What one click on a group's upgrade button buys: one level for each gun, cheapest first, so scrap that
+  // does not stretch to all of them still goes as far as it can.
+  function groupPlan(list, i, money) {
+    const costs = [];
+    let lo = Infinity, hi = 0;
+    for (const tw of list) {
+      if (!W.hasTrack(tw.type, i)) continue;
+      costs.push(W.upCost(tw, i));
+      lo = Math.min(lo, tw.lv[i]); hi = Math.max(hi, tw.lv[i]);
+    }
+    costs.sort((a, b) => a - b);
+    let n = 0, cost = 0, total = 0;
+    for (const c of costs) { total += c; if (cost + c <= money) { cost += c; n++; } }
+    return { all: costs.length, n, cost, total, lo, hi };
+  }
+  function groupTrackName(list, i) {
+    let nm = null;
+    for (const tw of list) {
+      if (!W.hasTrack(tw.type, i)) continue;
+      const n = W.trackName(tw.type, i);
+      if (nm === null) nm = n; else if (nm !== n) return i === 4 ? 'Area' : W.TRACKS[i].name; // blast radius, flame spread and chain length mixed
+    }
+    return nm;
+  }
+  const modeSeg = () => `<div class="plabel">Target</div><div class="seg">${MODES.map((m, i) => `<button data-mode="${i}" title="${MODE_TIPS[i]}">${m}</button>`).join('')}</div>`;
+  function buildGroupPanel() {
+    const p = $('panel'), list = G.multi, counts = {};
+    for (const tw of list) counts[tw.type] = (counts[tw.type] || 0) + 1;
+    const tracks = [0, 1, 2, 3, 4].filter((i) => list.some((tw) => W.hasTrack(tw.type, i)));
+    p.hidden = false;
+    p.innerHTML =
+      `<div class="ph"><div><h3>${list.length} towers</h3><small>Changes go to all of them</small></div>` +
+      `<button class="x" data-act="close" title="Deselect (Esc)">×</button></div>` +
+      `<div class="gmix"></div>` + modeSeg() +
+      `<div class="plabel">Upgrade all <em>Shift-click = ×10</em></div>` +
+      `<div class="ups">${tracks.map((i) => `<button class="up" data-up="${i}"><kbd>${W.TRACKS[i].key}</kbd><span class="un">${groupTrackName(list, i)}<em></em></span><span class="ue"></span><span class="uc"></span></button>`).join('')}</div>` +
+      `<div class="prow"><button class="btn" data-act="repair"></button></div>`;
+    const mix = p.querySelector('.gmix');
+    for (const type of W.TOWER_ORDER) {
+      if (!counts[type]) continue;
+      const ch = document.createElement('span');
+      ch.className = 'chip'; ch.title = W.TOWERS[type].name;
+      ch.appendChild(R.towerIcon(type, 28));
+      ch.appendChild(document.createTextNode('×' + counts[type]));
+      mix.appendChild(ch);
+    }
+    pEls = {
+      group: true,
+      modes: [...p.querySelectorAll('[data-mode]')],
+      ups: [...p.querySelectorAll('.up')].map((b) => ({ b, i: +b.dataset.up, lv: b.querySelector('.un em'), ue: b.querySelector('.ue'), uc: b.querySelector('.uc') })),
+      repair: p.querySelector('[data-act=repair]'),
+    };
+    refreshPanel();
+  }
+  function refreshGroup() {
+    const s = G.state, list = G.multi;
+    if (list.some((tw) => tw.sold)) { selectMany(list); return; }
+    pEls.modes.forEach((b, i) => { const on = list.every((tw) => tw.mode === i); if (b.classList.contains('on') !== on) b.classList.toggle('on', on); });
+    for (const u of pEls.ups) {
+      const pl = groupPlan(list, u.i, s.money);
+      setT(u.lv, pl.lo === pl.hi ? 'LV ' + pl.lo : 'LV ' + pl.lo + '–' + pl.hi);
+      setT(u.ue, pl.n && pl.n < pl.all ? pl.n + ' of ' + pl.all + ' towers' : pl.all + (pl.all === 1 ? ' tower' : ' towers'));
+      setT(u.uc, '⚙ ' + fmt(pl.n ? pl.cost : pl.total));
+      const dis = !pl.n || s.phase === 'over';
+      if (u.b.disabled !== dis) u.b.disabled = dis;
+    }
+    let rc = 0, rn = 0, least = Infinity;
+    for (const tw of list) { const c = W.repairCost(tw); if (c) { rc += c; rn++; least = Math.min(least, c); } }
+    setT(pEls.repair, rn ? 'REPAIR ' + rn + ' ⚙ ' + fmt(rc) : 'HULLS OK');
+    const rdis = !rn || s.money < least;
+    if (pEls.repair.disabled !== rdis) pEls.repair.disabled = rdis;
+  }
   function buildPanel() {
     const p = $('panel'), tw = G.sel;
+    if (G.multi) { buildGroupPanel(); return; }
     if (!tw) { p.hidden = true; pEls = null; return; }
     const d = W.TOWERS[tw.type];
     if (d.kind === 'wall') {
@@ -181,7 +270,7 @@
       `<button class="x" data-act="close" title="Close (Esc)">×</button></div>` +
       `<div class="hull"><i id="p-hull"></i><span id="p-hulltxt"></span></div>` +
       `<div class="pstats" id="p-stats"></div>` +
-      `<div class="plabel">Target</div><div class="seg">${MODES.map((m, i) => `<button data-mode="${i}" title="${MODE_TIPS[i]}">${m}</button>`).join('')}</div>` +
+      modeSeg() +
       `<div class="plabel">Upgrades <em>Shift-click = ×10</em></div>` +
       `<div class="ups">${tracks.map((i) => `<button class="up" data-up="${i}"><kbd>${W.TRACKS[i].key}</kbd><span class="un">${W.trackName(tw.type, i)}<em></em></span><span class="ue"></span><span class="uc"></span></button>`).join('')}</div>` +
       `<div class="prow"><button class="btn" data-act="repair"></button><button class="btn danger" data-act="sell" title="Sell for 70% of everything spent on it (X)"></button></div>`;
@@ -194,9 +283,9 @@
     };
     refreshPanel();
   }
-  const setT = (el, v) => { if (el.textContent !== v) el.textContent = v; };
   function refreshPanel() {
     const tw = G.sel, s = G.state;
+    if (G.multi && pEls) { refreshGroup(); return; }
     if (!tw || !pEls) return;
     if (tw.sold) { select(null); return; }
     if (pEls.wall) { setT(pEls.sell, 'SELL +⚙ ' + fmt(W.sellValue(tw))); return; }
@@ -230,12 +319,26 @@
     if (pEls.repair.disabled !== rdis) pEls.repair.disabled = rdis;
     setT(pEls.sell, 'SELL +⚙ ' + fmt(W.sellValue(tw)));
   }
+  // One level (ten with Shift) for the selected tower, or for every tower of a group that has this track.
   function doUpgrade(i, many) {
-    const tw = G.sel;
-    if (!tw || !W.hasTrack(tw.type, i)) return;
+    const list = (G.multi || (G.sel ? [G.sel] : [])).filter((tw) => W.hasTrack(tw.type, i));
+    if (!list.length) return;
     let n = 0;
-    while (n < (many ? 10 : 1) && W.upgrade(G.state, tw, i)) n++;
+    for (let round = many ? 10 : 1; round > 0; round--) {
+      list.sort((a, b) => W.upCost(a, i) - W.upCost(b, i));
+      let k = 0;
+      while (k < list.length && W.upgrade(G.state, list[k], i)) k++;
+      n += k;
+      if (k < list.length) break; // out of scrap
+    }
     Sfx.play(n ? 'up' : 'deny');
+    refreshPanel();
+  }
+  function doRepair() {
+    const list = (G.multi || (G.sel ? [G.sel] : [])).filter((tw) => W.repairCost(tw)).sort((a, b) => W.repairCost(a) - W.repairCost(b));
+    let n = 0;
+    while (n < list.length && W.repair(G.state, list[n])) n++;
+    Sfx.play(n ? 'build' : 'deny');
     refreshPanel();
   }
   function sellSel() {
@@ -326,7 +429,7 @@
 
   /* ------------------------------------------------------------ games */
   function setGame(s) {
-    G.state = s; G.sel = null; G.placing = null; G.acc = 0; G.hover = null; G.overShown = false;
+    G.state = s; G.sel = null; G.multi = null; G.box = null; G.placing = null; G.acc = 0; G.hover = null; G.overShown = false;
     G.autoT = Infinity; // AUTO never fires the first wave of a fresh or loaded run on its own
     R.buildBackground(s.map); R.reset();
     G.fit = true; resize(); // the new board may be another size: fit it to the window again
@@ -369,7 +472,9 @@
     '<span><kbd>1</kbd>–<kbd>9</kbd></span><span>pick a wall or tower</span><span><kbd>Space</kbd></span><span>pause / resume</span>' +
     '<span><kbd>N</kbd></span><span>send next wave</span><span><kbd>F</kbd></span><span>game speed</span>' +
     '<span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd></span><span>upgrade selected</span><span><kbd>X</kbd></span><span>sell selected</span>' +
-    '<span>Wheel or pinch / drag</span><span>zoom / pan (drag lays walls)</span><span><kbd>Shift</kbd>+click</span><span>build several / upgrade ×10</span>' +
+    '<span>Drag a box</span><span>select several towers (touch: hold, then drag)</span><span><kbd>A</kbd></span><span>select every tower</span>' +
+    '<span><kbd>Shift</kbd>+click</span><span>build several / add to selection / upgrade ×10</span><span>Wheel or pinch</span><span>zoom</span>' +
+    '<span>Right-drag, arrows</span><span>move the map (one finger on touch)</span><span>Drag with Sandbags</span><span>lay a row of them</span>' +
     '</div>';
   function openModal(name, html) {
     if (!G.modal) G.wasPaused = G.paused;
@@ -393,7 +498,7 @@
       '<p>Raiders are coming across the sand for your fuel. There is no road: they take the shortest open way to your depot, and everything you bolt down is in their way.</p>' +
       '<ul>' +
       '<li><b>Build the road yourself</b> — towers and Sandbags are obstacles. The arrows show the route raiders will take right now; bend it into a labyrinth that drags them past your guns again and again. While you place a piece, the new route shows in green. You can never wall the depot off completely. The sandbags already standing by the depot show the idea, and rocks, cliffs and wrecks block raiders just the same.</li>' +
-      '<li><b>Upgrade forever</b> — click a tower: damage, fire rate, range, armor and blast area have no level cap. Selling returns 70%.</li>' +
+      '<li><b>Upgrade forever</b> — click a tower: damage, fire rate, range, armor and blast area have no level cap. Drag a box around several towers to upgrade them all with one click. Selling returns 70%.</li>' +
       '<li><b>Mix your guns</b> — bullets ping off armor, poison ignores engines, tarred raiders burn hotter.</li>' +
       `<li><b>Mind your hull</b> — slingers, haulers and bosses shoot back until their ammo runs out. A wrecked tower is out for ${W.KO_TIME} seconds.</li>` +
       '<li><b>Fuel thieves</b> — raiders who reach the depot haul barrels back to their gate. Kill the carrier and the barrel drops; it rolls home after a few seconds unless another raider snatches it. Fuel is only lost once it leaves the map.</li>' +
@@ -493,7 +598,27 @@
   function clickWorld(ev) {
     const s = G.state, w = toWorld(ev), cx = Math.floor(w.x / W.TILE), cy = Math.floor(w.y / W.TILE);
     if (G.placing) { tryPlace(cx, cy, ev.shiftKey, false); return; }
-    select(W.towerAt(s, cx, cy));
+    const tw = W.towerAt(s, cx, cy), mod = ev.shiftKey || ev.metaKey || ev.ctrlKey;
+    if (mod && tw && isGun(tw)) togglePick(tw);          // Shift-click adds a gun to the selection or takes it out
+    else if (!mod || !picked().length) select(tw);
+  }
+  // Selection box: drag across open ground with the mouse; on touch, hold a finger still for a moment first
+  // (a plain one-finger drag pans). The box is kept in world units.
+  const HOLD_MS = 380;
+  let holdT = 0;
+  function towersIn(b) {
+    const m = W.TILE * 0.3; // reaching a little way into a tower's tile is enough
+    const x0 = Math.min(b.x0, b.x1) - m, x1 = Math.max(b.x0, b.x1) + m, y0 = Math.min(b.y0, b.y1) - m, y1 = Math.max(b.y0, b.y1) + m;
+    return G.state.towers.filter((tw) => isGun(tw) && tw.x >= x0 && tw.x <= x1 && tw.y >= y0 && tw.y <= y1);
+  }
+  function boxStart(d) {
+    d.box = true; d.moved = true;
+    G.box = { x0: d.w0.x, y0: d.w0.y, x1: d.w0.x, y1: d.w0.y, tws: [] };
+  }
+  function boxTo(e) {
+    const b = G.box, w = toWorld(e), inside = towersIn(Object.assign(b, { x1: w.x, y1: w.y }));
+    b.tws = e.shiftKey ? [...new Set(picked().concat(inside))] : inside; // Shift adds to what is already picked
+    G.hover = null;
   }
   // Dragging with a wall selected lays a row of them instead of panning the map.
   function paintTo(cx, cy) {
@@ -509,7 +634,8 @@
     const r = canvas.getBoundingClientRect();
     const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
     pinch = { d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), z0: G.view.z, wx: mx / G.view.z + G.view.x, wy: my / G.view.z + G.view.y };
-    drag = null; G.hover = null; // whatever the first finger was doing (panning, laying sandbags) is off
+    drag = null; G.hover = null; G.box = null; // whatever the first finger was doing (panning, laying sandbags, a box) is off
+    clearTimeout(holdT);
     canvas.classList.remove('grab');
   }
   function pinchMove() {
@@ -528,13 +654,23 @@
       if (touches.size === 2) { pinchStart(); return; }
       if (touches.size > 2) return;
     }
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: G.view.x, vy: G.view.y, moved: e.button !== 0, btn: e.button, paint: false, pending: false, lx: 0, ly: 0 };
+    const d = drag = {
+      id: e.pointerId, x: e.clientX, y: e.clientY, vx: G.view.x, vy: G.view.y, moved: e.button !== 0, btn: e.button,
+      paint: false, pending: false, lx: 0, ly: 0, touch: e.pointerType === 'touch', box: false, held: false, w0: toWorld(e),
+    };
+    clearTimeout(holdT);
     if (e.button === 0 && G.placing === 'wall' && !G.modal) {
       setHover(e);
       drag.paint = true; drag.lx = G.hover.cx; drag.ly = G.hover.cy;
       // a finger may be the first half of a pinch, so its sandbag waits until the finger moves on or lifts
       if (e.pointerType === 'touch') drag.pending = true;
       else tryPlace(G.hover.cx, G.hover.cy, true, false);
+    } else if (d.touch && !G.placing && !G.modal) {
+      holdT = setTimeout(() => { // the finger stayed put: from here on it draws a selection box
+        if (drag !== d || d.moved || G.placing || G.modal) return;
+        boxStart(d); d.held = true;
+        try { navigator.vibrate(12); } catch (err) { /* no vibration on this device */ }
+      }, HOLD_MS);
     }
   });
   canvas.addEventListener('pointermove', (e) => {
@@ -551,7 +687,11 @@
       return;
     }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) > 6) drag.moved = true;
+    if (!drag.moved && Math.hypot(dx, dy) > (drag.touch ? 10 : 6)) {
+      drag.moved = true;
+      if (drag.btn === 0 && !drag.touch && !G.placing && !G.modal) boxStart(drag);
+    }
+    if (drag.box) { boxTo(e); return; }
     if (drag.moved && (dx || dy)) {
       drag.panned = true;
       canvas.classList.add('grab');
@@ -574,9 +714,24 @@
     const d = drag;
     if (!d || d.id !== e.pointerId) return;
     drag = null;
+    clearTimeout(holdT);
     canvas.classList.remove('grab');
+    const box = G.box;
+    G.box = null;
     if (cancelled || G.modal) return;
     if (d.paint) { if (d.pending) tryPlace(d.lx, d.ly, true, false); return; }
+    if (d.box && box) {
+      if (d.held && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 10) {
+        // held but never dragged: the touch version of Shift-click
+        const tw = W.towerAt(G.state, Math.floor(box.x0 / W.TILE), Math.floor(box.y0 / W.TILE));
+        if (tw && isGun(tw)) togglePick(tw);
+      } else {
+        G.box = box; boxTo(e); G.box = null;
+        selectMany(box.tws);
+        if (G.multi) Sfx.play('build');
+      }
+      return;
+    }
     if (d.btn === 0 && !d.moved) clickWorld(e);
     else if (d.btn === 2 && !d.panned) { if (G.placing) G.placing = null; else select(null); }
   }
@@ -592,12 +747,12 @@
 
   $('panel').addEventListener('click', (e) => {
     const b = e.target.closest('button');
-    if (!b || !G.sel) return;
+    if (!b || !(G.sel || G.multi)) return;
     if (b.dataset.up !== undefined) doUpgrade(+b.dataset.up, e.shiftKey);
-    else if (b.dataset.mode !== undefined) { G.sel.mode = +b.dataset.mode; refreshPanel(); }
+    else if (b.dataset.mode !== undefined) { for (const tw of G.multi || [G.sel]) tw.mode = +b.dataset.mode; refreshPanel(); }
     else if (b.dataset.act === 'close') select(null);
     else if (b.dataset.act === 'sell') sellSel();
-    else if (b.dataset.act === 'repair') { Sfx.play(W.repair(G.state, G.sel) ? 'build' : 'deny'); refreshPanel(); }
+    else if (b.dataset.act === 'repair') doRepair();
     b.blur();
   });
 
@@ -623,7 +778,8 @@
     }
     if (k >= '1' && k <= '9') setPlacing(W.TOWER_ORDER[+k - 1]);
     else if (k === ' ') { e.preventDefault(); setPaused(!G.paused); }
-    else if (k === 'Escape') { if (G.placing) G.placing = null; else if (G.sel) select(null); else showMenu(); }
+    else if (k === 'Escape') { if (G.placing) G.placing = null; else if (G.sel || G.multi) select(null); else showMenu(); }
+    else if (k === 'a') selectMany(G.state.towers.slice());
     else if (k === 'n' || k === 'Enter') sendWave();
     else if (k === 'f') setSpeed(G.speed === 1 ? 2 : G.speed === 2 ? 4 : 1);
     else if (k === 'm') $('btn-sound').click();
@@ -691,7 +847,7 @@
     if (s.phase === 'over' && !G.overShown && G.started) gameOver(false);
     R.draw(ctx, s, G, simDt, now / 1000);
     updateHud();
-    if (G.sel && (frameN++ & 3) === 0) refreshPanel();
+    if ((G.sel || G.multi) && (frameN++ & 3) === 0) refreshPanel();
     requestAnimationFrame(frame);
   }
 
