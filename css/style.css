@@ -22,7 +22,7 @@ body {
   font: 13px/1.35 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   user-select: none; -webkit-user-select: none;
 }
-#app { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; height: 100dvh; }
+#app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; height: 100vh; height: 100dvh; }
 
 /* ------------------------------------------------------------- HUD */
 #hud, #shop {
@@ -36,6 +36,8 @@ body {
 .brand { font: 22px/1 var(--head); letter-spacing: .06em; color: var(--ink); text-shadow: 0 2px 0 #000; margin-right: 4px; }
 .brand span { color: var(--rust2); margin-left: 5px; }
 .spacer { flex: 1 1 0; }
+.stats, .ctrls { display: contents; } /* only small screens lay these two groups out as rows of their own */
+.rico { display: none; }
 .stat {
   display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 7px; min-height: 38px;
   background: rgba(0,0,0,.34); border: 1px solid #000; border-radius: 4px;
@@ -47,6 +49,7 @@ body {
 .stat i { font: 700 12px var(--mono); color: var(--dim); font-style: normal; }
 .stat em { display: block; font: 700 10px/1.2 var(--mono); font-style: normal; color: #ff8a78; white-space: nowrap; animation: blink .9s steps(2) infinite; }
 .stat em:empty { display: none; }
+.stat em::after { content: ' on the run'; }
 @keyframes blink { 50% { opacity: .45; } }
 .stat.wide { min-width: 118px; }
 .stat .bar { height: 4px; background: #000; border-radius: 2px; margin-top: 2px; overflow: hidden; }
@@ -91,6 +94,7 @@ kbd {
 }
 #preview h4 { margin: 0 0 4px; font: 13px/1 var(--head); letter-spacing: .1em; color: var(--hazard); }
 #preview h4 em { color: var(--danger); font-style: normal; margin-left: 6px; }
+#preview h4 em i { font-style: normal; }
 #preview .chips { display: flex; flex-wrap: wrap; gap: 3px 9px; }
 #preview .chip { display: inline-flex; align-items: center; gap: 3px; font: 700 13px var(--mono); pointer-events: auto; }
 #preview .chip.boss { color: #ff7a66; }
@@ -172,6 +176,7 @@ kbd {
 .card canvas { grid-row: 1 / 3; }
 .card .nm { font-size: 13px; align-self: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .cost { font: 700 13px var(--mono); color: var(--hazard); align-self: start; letter-spacing: 0; white-space: nowrap; }
+.card .cost::before { content: '⚙ '; }
 .card kbd { position: absolute; right: 4px; top: 4px; }
 .card.no { filter: grayscale(.75) brightness(.72); }
 .card.no .cost { color: #ff8a78; }
@@ -222,20 +227,6 @@ kbd {
   .modal h1 { font-size: 40px; }
 }
 @media (max-width: 600px) { /* phones */
-  #hud { gap: 4px 5px; padding: 4px 6px; }
-  .brand, .spacer { display: none; }
-  .stat { padding: 2px 6px 2px 4px; min-height: 30px; gap: 4px; }
-  .stat .ico { width: 15px; height: 18px; }
-  .stat small { font-size: 8px; }
-  .stat.wide { min-width: 84px; flex: 1 1 auto; }
-  .btn { height: 30px; }
-  .btn.sq { width: 30px; }
-  .btn.primary { min-width: 0; flex: 1 1 auto; }
-  .seg button { height: 30px; padding: 0 8px; }
-  #shop { padding: 4px 6px; gap: 4px; }
-  .card { min-width: 66px; }
-  .card .nm { font-size: 10.5px; letter-spacing: .03em; }
-  .card kbd { display: none; }
   #panel { left: 6px; right: 6px; top: auto; bottom: 6px; width: auto; max-height: 64%; z-index: 6; padding: 6px 8px 8px; }
   #panel .plabel { margin-top: 6px; }
   #panel .plabel em { display: none; }
@@ -246,12 +237,65 @@ kbd {
   .up .ue { grid-column: 1; }
   .up .uc { grid-column: 2; }
   .prow { margin-top: 6px; }
-  #preview { padding: 4px 7px 5px; }
-  #toast { font-size: 13px; white-space: normal; bottom: 12px; }
-  #pausebadge { font-size: 14px; padding: 4px 10px 3px; bottom: auto; top: 8px; left: auto; right: 8px; transform: none; }
-  #pausebadge small { display: none; }
   .modal { padding: 14px 14px 12px; }
   .modal h1 { font-size: 34px; }
   .modal p, .modal li { font-size: 12.5px; }
   .keys, .modal hr { display: none; }
 }
+
+/* Small screens — a phone either way up, or a very short window. The two bars shrink to the bare minimum so
+   the board gets the room: stats on one line, controls on the next (side by side when the screen is wide),
+   and all nine pieces in one row of icons with their price. Save / share and sound move into the menu. */
+@media (max-width: 600px), (max-height: 520px) {
+  #hud { gap: 3px 4px; padding: 3px 5px; border-bottom-width: 2px; }
+  .brand, .spacer, #btn-share, #btn-sound { display: none; }
+  .stats, .ctrls { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .stats { flex: 1 1 300px; gap: 3px; }
+  .ctrls { flex: 1 1 290px; }
+
+  .stat { flex: 0 0 auto; min-height: 24px; padding: 1px 4px; gap: 3px; }
+  .stat > div { display: flex; align-items: baseline; gap: 3px; min-width: 0; white-space: nowrap; }
+  .stat .ico { display: block; width: 12px; height: 14px; }
+  .stat small { font-size: 8px; letter-spacing: .08em; }
+  #st-barrels small, #st-money small, #enemies-label, #barrels-max { display: none; }
+  .stat b { font-size: 13px; }
+  .stat em { font-size: 9px; }
+  .stat em::after { content: ' out'; }
+  .stat.wide { flex: 1 1 0; min-width: 0; position: relative; overflow: hidden; }
+  .stat.wide .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; margin: 0; border-radius: 0; }
+
+  #hud .btn { height: 28px; padding: 0 7px; font-size: 12px; }
+  #hud .btn.sq { width: 28px; padding: 0; font-size: 15px; }
+  #hud .btn.primary { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+  #hud .seg button { height: 28px; padding: 0 6px; font-size: 12px; }
+  .toggle { font-size: 11px; gap: 3px; }
+  .toggle input { width: 14px; height: 14px; }
+  /* pause / resume as a drawn icon instead of a word */
+  #hud #btn-pause { width: 28px; padding: 0; font-size: 0; }
+  #btn-pause::before { content: ''; display: inline-block; vertical-align: middle; width: 9px; height: 11px; border: solid currentColor; border-width: 0 3px; }
+  #btn-pause.live::before { width: 0; height: 0; border-width: 6px 0 6px 10px; border-color: transparent transparent transparent currentColor; }
+
+  #shop { padding: 3px 4px; gap: 3px; border-top-width: 2px; overflow: hidden; }
+  .card { flex: 1 1 0; min-width: 0; max-width: none; grid-template-columns: 1fr; grid-template-rows: auto auto; column-gap: 0; justify-items: center; text-align: center; padding: 2px 0 3px; }
+  .card canvas { grid-row: auto; width: 30px !important; height: 30px !important; }
+  .card .nm, .card kbd { display: none; }
+  .card .cost { font-size: 10px; align-self: center; }
+  .card .cost::before { content: none; }
+
+  /* what is coming next: one slim line, and out of the way altogether while a wave is on */
+  #preview { left: 4px; top: 4px; max-width: calc(100% - 8px); display: flex; flex-wrap: wrap; align-items: center; gap: 1px 7px; padding: 2px 6px 2px 5px; border-left-width: 3px; background: rgba(24,17,11,.74); }
+  #preview.live { display: none; }
+  #preview h4 { margin: 0; font-size: 10px; }
+  #preview h4 span, #preview h4 em i { display: none; }
+  #preview h4::before { content: 'NEXT'; }
+  #preview h4 em { margin-left: 5px; }
+  #preview .chips { gap: 1px 7px; }
+  #preview .chip { font-size: 11px; gap: 2px; }
+
+  /* messages: small, at the bottom edge, and as wide as the screen so they stay at one or two lines */
+  #toast { left: 8px; right: 8px; width: fit-content; max-width: none; margin: 0 auto; transform: translateY(12px); font-size: 12px; white-space: normal; bottom: 8px; padding: 6px 12px; }
+  #toast.show { transform: none; }
+  #pausebadge { font-size: 14px; padding: 4px 10px 3px; bottom: auto; top: 6px; left: auto; right: 6px; transform: none; }
+  #pausebadge small { display: none; }
+}
+@media (max-width: 340px) { .stat.route { display: none; } } /* the narrowest phones: something has to give */

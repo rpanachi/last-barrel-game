@@ -11,6 +11,7 @@
     <header id="hud">
       <div class="brand">LAST<span>BARREL</span></div>
 
+      <div class="stats">
       <div class="stat" id="st-barrels" title="Fuel barrels in the depot. Raiders haul them back to their gate: kill the carrier to win the barrel back. The run ends when none are left.">
         <svg viewBox="0 0 20 24" class="ico"><rect x="3" y="2" width="14" height="20" rx="3" fill="#b3402c" stroke="#5e1c12" stroke-width="1.5"/><path d="M3 8h14M3 16h14" stroke="#5e1c12" stroke-width="1.5"/><circle cx="13" cy="5" r="1.3" fill="#2a1410"/></svg>
         <div><small>Fuel</small><b id="barrels">20</b><i id="barrels-max">/20</i><em id="barrels-risk"></em></div>
@@ -20,13 +21,16 @@
         <div><small>Scrap</small><b id="money">0</b></div>
       </div>
       <div class="stat"><div><small>Wave</small><b id="wave">1</b></div></div>
-      <div class="stat" title="How far raiders have to walk from their gate to the depot, in tiles. Bend it with walls and towers: longer is better."><div><small>Route</small><b id="route">0</b></div></div>
+      <div class="stat route" title="How far raiders have to walk from their gate to the depot, in tiles. Bend it with walls and towers: longer is better."><div><small>Route</small><b id="route">0</b></div></div>
       <div class="stat wide" title="Raiders still to come or still alive in this wave / total in the wave">
+        <svg viewBox="0 0 20 20" class="ico rico"><path fill="#d9b77c" stroke="#3a2a1d" d="M10 2a7 7 0 0 0-7 7c0 2.6 1.3 4.3 3 5.3V18h8v-3.7c1.7-1 3-2.7 3-5.3a7 7 0 0 0-7-7z"/><circle cx="7.2" cy="9.4" r="1.9" fill="#2a1c12"/><circle cx="12.8" cy="9.4" r="1.9" fill="#2a1c12"/><path d="M8.6 18v-2.4M11.4 18v-2.4" stroke="#3a2a1d"/></svg>
         <div><small id="enemies-label">Raiders</small><b id="enemies">0</b><div class="bar"><i id="enemybar"></i></div></div>
+      </div>
       </div>
 
       <div class="spacer"></div>
 
+      <div class="ctrls">
       <button id="btn-wave" class="btn primary" title="Send the next wave (N)">SEND WAVE</button>
       <label class="toggle" title="Start the next wave automatically a few seconds after clearing one"><input type="checkbox" id="auto"><span>AUTO</span></label>
       <div class="seg" id="speed" title="Game speed (F)">
@@ -36,6 +40,7 @@
       <button id="btn-share" class="btn" title="Save this run as a link you can open in any browser">SAVE / SHARE</button>
       <button id="btn-sound" class="btn sq" title="Sound on/off (M)">♪</button>
       <button id="btn-menu" class="btn sq" title="Menu">☰</button>
+      </div>
     </header>
 
     <main id="stage">

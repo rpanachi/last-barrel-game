@@ -24,9 +24,13 @@
   };
   const randSeed = () => ((Math.random() * 2147483646) | 0) + 1;
 
-  function fmt(n) {
+  // The stylesheet's "small screen" switch: there the two bars are cut down to icons and numbers.
+  const compactMQ = window.matchMedia('(max-width: 600px), (max-height: 520px)');
+  const compact = () => compactMQ.matches;
+
+  function fmt(n, lim) {
     n = Math.floor(n);
-    if (n < 100000) return n.toLocaleString('en-US');
+    if (n < (lim || 100000)) return n.toLocaleString('en-US');
     const u = ['k', 'M', 'B', 'T', 'Qa', 'Qi'];
     let i = -1;
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
@@ -108,12 +112,13 @@
     const s = G.state;
     for (const type of W.TOWER_ORDER) {
       const c = cards[type], cost = W.towerCost(s, type);
-      const txt = '⚙ ' + fmt(cost), cls = 'card' + (s.money < cost ? ' no' : '') + (G.placing === type ? ' on' : '');
+      const txt = fmt(cost, 10000), cls = 'card' + (s.money < cost ? ' no' : '') + (G.placing === type ? ' on' : '');
       if (c.txt !== txt) { c.txt = txt; c.cost.textContent = txt; }
       if (c.cls !== cls) { c.cls = cls; c.el.className = cls; }
     }
   }
   function showTip(card, type) {
+    if (compact()) return; // no room for it there: picking a piece names it in a toast instead
     const d = W.TOWERS[type], st = W.calcStats({ type, lv: [0, 0, 0, 0, 0] });
     const rows = [], wall = d.kind === 'wall';
     if (wall) rows.push(['Blocks', 'one tile'], ['Shoots', 'no'], ['Lay a row', 'click and drag']);
@@ -140,6 +145,10 @@
   function setPlacing(type) {
     G.placing = G.placing === type ? null : type;
     if (G.placing) select(null);
+    if (G.placing && compact()) { // the cards show no names on a small screen
+      const d = W.TOWERS[type];
+      toast(`${d.name} — ${d.tag}, good ${d.kind === 'wall' ? 'for' : 'vs'} ${d.good}`);
+    }
   }
 
   /* ------------------------------------------------------ tower panel */
@@ -353,10 +362,11 @@
 
   /* ----------------------------------------------------- wave preview */
   function buildPreview() {
-    const s = G.state, el = $('preview');
+    const s = G.state, el = $('preview'), small = compact();
     const counts = {};
     for (const it of s.waveList) counts[it.type] = (counts[it.type] || 0) + 1;
-    el.innerHTML = `<h4>${s.phase === 'wave' ? 'WAVE ' + s.wave + ' UNDERWAY' : 'NEXT UP: WAVE ' + s.wave}${counts.dread ? '<em>BOSS WAVE</em>' : ''}</h4><div class="chips"></div>`;
+    el.className = s.phase === 'wave' ? 'live' : '';
+    el.innerHTML = `<h4><span>${s.phase === 'wave' ? 'WAVE ' + s.wave + ' UNDERWAY' : 'NEXT UP: WAVE ' + s.wave}</span>${counts.dread ? '<em>BOSS<i> WAVE</i></em>' : ''}</h4><div class="chips"></div>`;
     const chips = el.querySelector('.chips');
     for (const type of W.ENEMY_ORDER) {
       if (!counts[type]) continue;
@@ -364,7 +374,7 @@
       const ch = document.createElement('span');
       ch.className = 'chip' + (d.boss ? ' boss' : '');
       ch.title = d.name + ' — ' + d.note;
-      ch.appendChild(R.enemyIcon(type, d.boss === 2 ? 42 : d.vehicle ? 30 : 24));
+      ch.appendChild(R.enemyIcon(type, small ? (d.boss === 2 ? 26 : d.vehicle ? 20 : 16) : d.boss === 2 ? 42 : d.vehicle ? 30 : 24));
       ch.appendChild(document.createTextNode('×' + counts[type]));
       chips.appendChild(ch);
     }
@@ -377,11 +387,11 @@
     const s = G.state, inWave = s.phase === 'wave', rem = W.waveRemaining(s);
     setText('barrels', String(s.barrels)); setText('barrels-max', '/' + s.maxBarrels);
     const risk = W.atRisk(s);
-    setText('barrels-risk', risk ? risk + ' on the run' : '');
+    setText('barrels-risk', risk ? String(risk) : ''); // the stylesheet adds the words
     setText('money', fmt(s.money)); setText('wave', String(s.wave));
     setText('route', String(Math.round(W.routeTiles(s))));
     setText('enemies-label', inWave ? 'Raiders left' : 'Raiders incoming');
-    setText('enemies', inWave ? rem + ' / ' + s.waveTotal : String(s.waveTotal));
+    setText('enemies', inWave ? rem + '/' + s.waveTotal : String(s.waveTotal));
     const pct = inWave ? Math.round((rem / Math.max(1, s.waveTotal)) * 100) + '%' : '100%';
     if (cache.bar !== pct) { cache.bar = pct; $('enemybar').style.width = pct; }
     let label, dis = false;
@@ -511,6 +521,7 @@
     openModal('menu',
       '<h2>PAUSED</h2><p class="note">The run saves itself in this browser. Use SAVE / SHARE to move it to another one.</p>' +
       '<div class="row"><button class="btn primary" data-act="close">RESUME</button><button class="btn" data-act="share">SAVE / SHARE</button>' +
+      `<button class="btn" data-act="sound">SOUND ${Sfx.muted ? 'OFF' : 'ON'}</button>` +
       '<button class="btn" data-act="again">RESTART THIS MAP</button><button class="btn danger" data-act="new">NEW RUN</button></div>' + KEYS);
   }
   function showShare() {
@@ -557,6 +568,7 @@
       case 'title': showTitle(); break;
       case 'share': showShare(); break;
       case 'copy': copyLink(); break;
+      case 'sound': $('btn-sound').click(); b.textContent = 'SOUND ' + (Sfx.muted ? 'OFF' : 'ON'); break;
       case 'continue': {
         const o = savedInfo();
         try { startWith(W.unpack(o), true); toast('Welcome back — paused. Press Space to resume.'); }
@@ -796,6 +808,8 @@
   window.addEventListener('pointerdown', arm, { once: true });
   window.addEventListener('keydown', arm, { once: true });
   window.addEventListener('resize', resize);
+  const onCompact = () => { if (G.state) buildPreview(); $('tip').hidden = true; }; // its icons come in two sizes
+  if (compactMQ.addEventListener) compactMQ.addEventListener('change', onCompact); else compactMQ.addListener(onCompact);
   if (window.ResizeObserver) new ResizeObserver(resize).observe($('stage'));
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveLocal(); });
   window.addEventListener('pagehide', saveLocal);
