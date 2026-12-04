@@ -586,12 +586,8 @@
     return tw;
   }
   W.towerAt = (s, cx, cy) => s.occ.get(cy * COLS + cx) || null;
-  W.towerCost = function (s, type) {
-    const d = TOWERS[type];
-    let n = 0;
-    for (const t of s.towers) if (t.type === type) n++;
-    return Math.round(d.cost * Math.pow(d.infl || W.INFLATION, n));
-  };
+  // A piece costs the same all run long, however many of it are already standing.
+  W.towerCost = (s, type) => TOWERS[type].cost;
   W.buyTower = function (s, type, cx, cy) {
     if (s.phase === 'over' || !TOWERS[type] || !W.canPlace(s, cx, cy)) return null;
     const cost = W.towerCost(s, type);

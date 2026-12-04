@@ -14,7 +14,6 @@
   W.START_MONEY = 260;
   W.START_BARRELS = 20;
   W.SELL_REFUND = 0.7;   // share of everything spent on a tower that selling returns
-  W.INFLATION = 1.15;    // each extra tower of the same type costs this much more (a type can override it with `infl`)
   W.KO_TIME = 10;        // seconds a wrecked tower stays out of action
   W.DROP_TIME = 4;       // seconds a dropped barrel lies on the road before it rolls back to the depot
   W.FLEE_SPEED = 1.4;    // raiders heading back to the gate move this much faster
@@ -30,7 +29,7 @@
       name: 'Sandbags', tag: 'Barricade', kind: 'wall', type: null, color: '#b79a6a',
       desc: 'A wall of stacked sandbags. It does nothing but stand in the way, which is the point: raiders have to walk around it.',
       good: 'bending the route', bad: 'does not shoot',
-      cost: 10, infl: 1.015, dmg: 0, rate: 0, range: 0, hp: 1,
+      cost: 10, dmg: 0, rate: 0, range: 0, hp: 1,
     },
     rattler: {
       name: 'Rattler', tag: 'Machine gun', kind: 'bullet', type: 'bullet', color: '#d6a23c',
