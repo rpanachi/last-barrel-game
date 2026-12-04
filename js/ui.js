@@ -446,8 +446,10 @@
     buildPreview(); buildPanel();
   }
   function startWith(s, paused) {
-    setGame(s);
+    // Set before setGame: only the demo board behind the title screen follows the window. A real run keeps
+    // its own board, or a save made on a screen of another shape would be thrown away for a fresh map here.
     G.started = true;
+    setGame(s);
     closeModal();
     G.paused = !!paused;
     if (s.phase === 'over') gameOver(true);
