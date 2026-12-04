@@ -6,6 +6,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "4173", "--bind", "127.0.0.1"],
       "port": 4173
+    },
+    {
+      "name": "last-barrel-scores",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["wrangler", "dev", "--config", "worker/wrangler.jsonc", "--port", "8787", "--ip", "127.0.0.1"],
+      "port": 8787
     }
   ]
 }

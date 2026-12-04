@@ -12,7 +12,7 @@
 
   const G = {
     state: null, started: false, paused: false, wasPaused: false, speed: 1, auto: false, autoT: 0, acc: 0,
-    placing: null, sel: null, multi: null, box: null, hover: null, modal: null, overShown: false,
+    placing: null, sel: null, multi: null, box: null, hover: null, modal: null, overShown: false, score: null, name: '', boardTab: '',
     view: { x: 0, y: 0, z: 1 }, dpr: 1, cw: 1, ch: 1, minZ: 1, fit: true,
   };
   W.G = G; // handy in the console
@@ -419,13 +419,14 @@
   }
 
   /* ------------------------------------------------------ persistence */
-  function savePrefs() { store.set(LS_PREF, JSON.stringify({ muted: Sfx.muted, auto: G.auto, speed: G.speed })); }
+  function savePrefs() { store.set(LS_PREF, JSON.stringify({ muted: Sfx.muted, auto: G.auto, speed: G.speed, name: G.name })); }
   function loadPrefs() {
     let p = {};
     try { p = JSON.parse(store.get(LS_PREF) || '{}') || {}; } catch (e) { /* ignore bad prefs */ }
     Sfx.setMuted(!!p.muted);
     G.auto = !!p.auto; $('auto').checked = G.auto;
     if ([1, 2, 4].includes(p.speed)) G.speed = p.speed;
+    G.name = cleanName(p.name);
     $('btn-sound').classList.toggle('off', Sfx.muted);
     setSpeed(G.speed);
   }
@@ -439,7 +440,7 @@
 
   /* ------------------------------------------------------------ games */
   function setGame(s) {
-    G.state = s; G.sel = null; G.multi = null; G.box = null; G.placing = null; G.acc = 0; G.hover = null; G.overShown = false;
+    G.state = s; G.sel = null; G.multi = null; G.box = null; G.placing = null; G.acc = 0; G.hover = null; G.overShown = false; G.score = null;
     G.autoT = Infinity; // AUTO never fires the first wave of a fresh or loaded run on its own
     R.buildBackground(s.map); R.reset();
     G.fit = true; resize(); // the new board may be another size: fit it to the window again
@@ -468,15 +469,187 @@
     G.overShown = true;
     store.del(LS_SAVE);
     if (!now) Sfx.play('over');
-    setTimeout(() => {
-      const s = G.state;
-      openModal('over',
-        `<h2>THE DEPOT IS DRY</h2><p>The raiders drove off with your last barrel on wave ${s.wave}.</p>` +
-        `<div class="big"><div><b>${s.wave - 1}</b><small>Waves held</small></div><div><b>${fmt(s.stats.kills)}</b><small>Raiders stopped</small></div>` +
-        `<div><b>${fmt(s.stats.earned)}</b><small>Scrap earned</small></div><div><b>${clock(s.time)}</b><small>Time</small></div></div>` +
-        `<div class="row"><button class="btn primary" data-act="new">NEW RUN</button><button class="btn" data-act="again">SAME MAP AGAIN</button></div>`);
-    }, now ? 0 : 1100);
+    // A run goes on the leaderboard once, and only if it ended here: one that was already lost when it was
+    // loaded from a link has had its chance.
+    G.score = now ? null : { saved: false, place: 0, entry: null };
+    setTimeout(showOver, now ? 0 : 1100);
   }
+  function showOver() {
+    const s = G.state, sc = G.score, ask = sc && !sc.saved, e = sc && sc.entry;
+    let form = '';
+    if (ask) {
+      form = `<div class="score"><label for="sc-name">Put this run on the ${World.on ? 'world ' : ''}leaderboard</label>` +
+        `<div class="row"><input type="text" id="sc-name" maxlength="${NAME_MAX}" placeholder="Your name" autocomplete="nickname" autocapitalize="words" spellcheck="false">` +
+        '<button class="btn primary" data-act="score">SAVE SCORE</button></div>' +
+        (World.on ? '<span class="note">Your name and score will be public.</span>' : '') + '<span class="note err" id="sc-err"></span></div>';
+    } else if (sc) {
+      form = `<p class="note">${!World.on ? 'On the leaderboard' + (sc.place ? ' at place ' + sc.place : '') + '.'
+        : e.s === 1 ? 'On the world leaderboard ' + placeText(e.p) + '.'
+        : sc.sending ? 'Sending your score to the world leaderboard…'
+        : e.s === -1 ? 'Saved on this device only: the world leaderboard did not take this run.'
+        : 'Saved on this device. It is not on the world leaderboard yet.'}</p>`;
+    }
+    openModal('over',
+      `<h2>THE DEPOT IS DRY</h2><p>The raiders drove off with your last barrel on wave ${s.wave}.</p>` +
+      `<div class="big"><div><b>${s.wave - 1}</b><small>Waves held</small></div><div><b>${fmt(s.stats.kills)}</b><small>Raiders stopped</small></div>` +
+      `<div><b>${fmt(s.stats.earned)}</b><small>Scrap earned</small></div><div><b>${clock(s.time)}</b><small>Time</small></div></div>` + form +
+      `<div class="row"><button class="btn${ask ? '' : ' primary'}" data-act="new">NEW RUN</button><button class="btn" data-act="again">SAME MAP AGAIN</button>` +
+      '<button class="btn" data-act="board">LEADERBOARD</button></div>');
+    const inp = $('sc-name');
+    if (inp) { inp.value = G.name; if (!compact()) inp.focus(); } // on a phone the keyboard would hide the result
+  }
+
+  /* ----------------------------------------------------------- scores
+     The leaderboard lives in two places. `Scores` keeps the runs played in this browser. `World` talks to the
+     score service (the worker/ folder), which keeps everybody's. A run is written here first and then sent,
+     so with no connection it stays on this device and goes out the next time the game opens.
+     One score: n name, w wave the run ended on, k raiders stopped, t seconds played, d when (ms),
+     b board [cols, rows], r rules version, id made up here (one per run, so sending it twice stores it once),
+     s how sending went (0 not yet, 1 on the world board, -1 refused), p its place there.                  */
+  const LS_SCORES = 'lastbarrel.scores.v1', NAME_MAX = 16, BOARD_KEEP = 50, BOARD_SHOW = 20;
+  // A game served from this computer talks to a score service on this computer (see worker/wrangler.jsonc),
+  // never to the real board. With no address at all the leaderboard is this browser's only.
+  const API = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://127.0.0.1:8787' : W.SCORES_URL || '';
+  // The same cleaning as cleanName in worker/src/index.js: no control, invisible or text-direction characters,
+  // no stacks of accents, single spaces, at most NAME_MAX characters.
+  function cleanName(v) {
+    if (typeof v !== 'string') return '';
+    const t = v.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/gu, '').replace(/(\p{M}{2})\p{M}+/gu, '$1').replace(/\s+/g, ' ').trim();
+    return Array.from(t).slice(0, NAME_MAX).join('').trim();
+  }
+  const byScore = (a, b) => b.w - a.w || b.k - a.k || a.t - b.t || a.d - b.d; // further, then more kills, then quicker, then earlier
+  const runId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const placeText = (p) => (p > 1000 ? 'past place 1,000' : 'at place ' + fmt(p));
+  const Scores = {
+    list() {
+      let a = null;
+      try { a = JSON.parse(store.get(LS_SCORES) || '[]'); } catch (e) { /* unreadable: start a new list */ }
+      if (!Array.isArray(a)) a = [];
+      return a.filter((e) => e && typeof e.n === 'string' && e.w >= 1 && e.k >= 0 && e.t >= 0 && e.d > 0).sort(byScore);
+    },
+    add(e) { // returns the place the run took (1 = best), or 0 if it did not make the list
+      const a = Scores.list();
+      a.push(e); a.sort(byScore);
+      if (a.length > BOARD_KEEP) a.length = BOARD_KEEP;
+      store.set(LS_SCORES, JSON.stringify(a));
+      return a.indexOf(e) + 1;
+    },
+    mark(id, sent, place) {
+      const a = Scores.list(), e = a.find((x) => x.id === id);
+      if (!e) return;
+      e.s = sent; if (place) e.p = place;
+      store.set(LS_SCORES, JSON.stringify(a));
+    },
+  };
+  const World = {
+    on: !!API,
+    last: null, // the newest list from the service and when it came, shown again for half a minute instead of asking twice
+    call(path, body) {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 9000);
+      // The body goes as plain text: that keeps it a request the browser sends straight away, without asking the service for leave first.
+      return fetch(API + path, body ? { method: 'POST', body: JSON.stringify(body), signal: ctl.signal } : { signal: ctl.signal })
+        .then((r) => r.json().catch(() => null).then((j) => {
+          if (!r.ok || !j || !Array.isArray(j.scores)) { const err = new Error((j && j.error) || 'The leaderboard gave no answer'); err.status = r.status; throw err; }
+          World.last = { at: Date.now(), scores: j.scores };
+          return j;
+        }))
+        .finally(() => clearTimeout(timer));
+    },
+    top() { return World.last && Date.now() - World.last.at < 30000 ? Promise.resolve(World.last) : World.call('/scores?r=' + W.RULES); },
+    // Sends one run and writes down how that went, on the entry and in this browser's list.
+    send(e) {
+      return World.call('/scores', { id: e.id, n: e.n, w: e.w, k: e.k, t: e.t, b: e.b, r: e.r }).then((res) => {
+        e.s = 1; e.p = res.place; Scores.mark(e.id, 1, res.place);
+        return res;
+      }, (err) => {
+        if (err.status >= 400 && err.status < 500 && err.status !== 429) { e.s = -1; Scores.mark(e.id, -1); } // refused for good: never sent again
+        throw err;
+      });
+    },
+    // Runs that could not be sent when they ended go out now, oldest trouble first; the first one that fails ends the try.
+    sendWaiting() {
+      if (!World.on) return;
+      const wait = Scores.list().filter((e) => e.id && !e.s).slice(0, 5);
+      const next = () => { const e = wait.shift(); if (e) World.send(e).then(next, (err) => { if (e.s === -1) next(); }); };
+      next();
+    },
+  };
+
+  function saveScore() {
+    const s = G.state, sc = G.score, inp = $('sc-name');
+    if (!sc || sc.saved || !inp) return;
+    const name = cleanName(inp.value);
+    if (!name) { $('sc-err').textContent = 'Type a name first'; inp.focus(); return; }
+    G.name = name; savePrefs();
+    sc.entry = { id: runId(), n: name, w: s.wave, k: s.stats.kills, t: Math.round(s.time), d: Date.now(), b: [W.COLS, W.ROWS], r: W.RULES, s: 0 };
+    sc.place = Scores.add(sc.entry); sc.saved = true;
+    sendMine();
+    showBoard(World.on ? 'world' : 'device');
+  }
+  // Sends this run's score. Whatever comes of it, a board or game-over screen that is showing is drawn again.
+  function sendMine() {
+    const sc = G.score;
+    if (!World.on || !sc || !sc.entry || sc.sending || sc.entry.s) return;
+    sc.err = '';
+    const done = () => {
+      sc.sending = null;
+      if (G.score !== sc) return; // a new run has started since
+      if (G.modal === 'board') showBoard(); else if (G.modal === 'over') showOver();
+    };
+    sc.sending = World.send(sc.entry).then(done, (err) => { sc.err = err.status ? err.message : 'offline'; done(); });
+  }
+  function showBoard(tab) {
+    const over = G.started && G.state.phase === 'over', sc = G.score, mine = sc && sc.entry;
+    tab = !World.on ? 'device' : tab || G.boardTab || 'world';
+    G.boardTab = tab;
+    const world = tab === 'world', unsent = world && mine && !mine.s && !sc.sending;
+    const tabBtn = (t, label) => `<button data-act="tab" data-tab="${t}"${t === tab ? ' class="on"' : ''}>${label}</button>`;
+    openModal('board',
+      '<h2>LEADERBOARD</h2>' + (World.on ? `<div class="seg tabs">${tabBtn('world', 'WORLD')}${tabBtn('device', 'THIS DEVICE')}</div>` : '') +
+      '<p class="note" id="lb-note"></p><div class="lb" id="lb"></div>' +
+      `<div class="row">${unsent ? '<button class="btn primary" data-act="resend">SEND AGAIN</button>' : ''}` +
+      `${over ? `<button class="btn${unsent ? '' : ' primary'}" data-act="new">NEW RUN</button>` : ''}<button class="btn${over || unsent ? '' : ' primary'}" data-act="boardback">BACK</button></div>`);
+    const el = $('lb'), noteEl = $('lb-note');
+    const note = (text, bad) => { noteEl.textContent = text; noteEl.className = 'note' + (bad ? ' err' : ''); };
+    const say = (text) => { const p = document.createElement('p'); p.className = 'note'; p.textContent = text; el.replaceChildren(p); };
+    // names are other people's text: they only ever go in as text, never as markup
+    const row = (cls, cells) => {
+      const r = document.createElement('div');
+      r.className = 'lr' + cls;
+      cells.forEach((c) => { const sp = document.createElement('span'); sp.className = c[0]; sp.textContent = c[1]; r.appendChild(sp); });
+      el.appendChild(r);
+      return r;
+    };
+    const fill = (list, empty) => {
+      el.replaceChildren();
+      if (!list.length) { say(empty); return; }
+      row(' hd', [['rk', '#'], ['nm', 'Name'], ['wv', 'Wave'], ['k', 'Stopped'], ['tm', 'Time'], ['dt', 'Date']]);
+      let me = null;
+      list.forEach((e, i) => {
+        const isMe = !!mine && (e.id ? e.id === mine.id : e.n === mine.n && e.w === mine.w && e.k === mine.k && e.t === mine.t);
+        const r = row(isMe ? ' me' : '', [['rk', String(i + 1)], ['nm', e.n], ['wv', String(e.w)], ['k', fmt(e.k)], ['tm', clock(e.t).replace(/ \d+s$/, '') || '0m'],
+          ['dt', new Date(e.d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })]]);
+        if (isMe && !me) me = r;
+      });
+      if (me) me.scrollIntoView({ block: 'nearest' });
+    };
+    if (!world) {
+      note('The best runs played in this browser.');
+      fill(Scores.list().slice(0, BOARD_SHOW), 'No runs here yet. Finish one and put your name on it.');
+      return;
+    }
+    if (sc && sc.sending) { note('Sending your score…'); say('One moment.'); return; } // sendMine draws this again when the answer is in
+    const tok = ++boardTok;
+    if (mine && mine.s === 1) note('Your run is ' + placeText(mine.p) + '.');
+    else if (mine && mine.s === -1) note(`The world leaderboard did not take this run${sc.err ? ' (' + sc.err + ')' : ''}. It stays on this device.`, true);
+    else if (mine) note(sc.err && sc.err !== 'offline' ? sc.err.replace(/\.?$/, '.') + ' Your run is saved on this device.' : 'Your run could not be sent. It is saved on this device and goes out when the game next opens.', true);
+    else note('The best runs by everyone.');
+    say('Loading…');
+    World.top().then((res) => { if (G.modal === 'board' && G.boardTab === 'world' && tok === boardTok) fill(res.scores.slice(0, BOARD_SHOW), 'Nobody is on the board yet. Be the first.'); },
+      () => { if (G.modal === 'board' && G.boardTab === 'world' && tok === boardTok) say('The world leaderboard cannot be reached right now. Check your connection and open this again.'); });
+  }
+  let boardTok = 0; // which request the open board is waiting for: an answer to an older one is dropped
+  const boardBack = () => (!G.started ? showTitle() : G.state.phase === 'over' ? showOver() : showMenu());
 
   /* ----------------------------------------------------------- modals */
   const KEYS =
@@ -517,13 +690,13 @@
       '<li><b>Every 5th wave</b> a Dreadnought rolls in. Clear that wave and you salvage a barrel back.</li>' +
       '</ul><div class="row">' +
       (o ? `<button class="btn primary" data-act="continue">CONTINUE — WAVE ${o.w}</button>` : '') +
-      `<button class="btn${o ? '' : ' primary'}" data-act="new">NEW RUN</button><button class="btn" data-act="share">LOAD A CODE</button></div>` + KEYS);
+      `<button class="btn${o ? '' : ' primary'}" data-act="new">NEW RUN</button><button class="btn" data-act="share">LOAD A CODE</button><button class="btn" data-act="board">LEADERBOARD</button></div>` + KEYS);
   }
   function showMenu() {
     openModal('menu',
       '<h2>PAUSED</h2><p class="note">The run saves itself in this browser. Use SAVE / SHARE to move it to another one.</p>' +
       '<div class="row"><button class="btn primary" data-act="close">RESUME</button><button class="btn" data-act="share">SAVE / SHARE</button>' +
-      `<button class="btn" data-act="sound">SOUND ${Sfx.muted ? 'OFF' : 'ON'}</button>` +
+      `<button class="btn" data-act="board">LEADERBOARD</button><button class="btn" data-act="sound">SOUND ${Sfx.muted ? 'OFF' : 'ON'}</button>` +
       '<button class="btn" data-act="again">RESTART THIS MAP</button><button class="btn danger" data-act="new">NEW RUN</button></div>' + KEYS);
   }
   function showShare() {
@@ -560,6 +733,7 @@
       if (s.phase !== 'over') toast('Session loaded — paused. Press Space to resume.');
     });
   }
+  $('modal').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'sc-name') { e.preventDefault(); saveScore(); } });
   $('modal').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
@@ -570,6 +744,11 @@
       case 'title': showTitle(); break;
       case 'share': showShare(); break;
       case 'copy': copyLink(); break;
+      case 'score': saveScore(); break;
+      case 'board': showBoard(); break;
+      case 'tab': showBoard(b.dataset.tab); break;
+      case 'resend': sendMine(); showBoard(); break;
+      case 'boardback': boardBack(); break;
       case 'sound': $('btn-sound').click(); b.textContent = 'SOUND ' + (Sfx.muted ? 'OFF' : 'ON'); break;
       case 'continue': {
         const o = savedInfo();
@@ -788,6 +967,7 @@
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (G.modal) {
       if (k === 'Escape' && (G.modal === 'menu' || (G.modal === 'share' && G.started))) closeModal();
+      else if (k === 'Escape' && G.modal === 'board') boardBack();
       return;
     }
     if (k >= '1' && k <= '9') setPlacing(W.TOWER_ORDER[+k - 1]);
@@ -878,4 +1058,5 @@
     loadCode(m[1]).catch(() => { showTitle(); toast('The session in that link could not be read', true); });
   } else showTitle();
   requestAnimationFrame(frame);
+  setTimeout(World.sendWaiting, 3000);
 })();

@@ -17,6 +17,8 @@
   W.KO_TIME = 10;        // seconds a wrecked tower stays out of action
   W.DROP_TIME = 4;       // seconds a dropped barrel lies on the road before it rolls back to the depot
   W.FLEE_SPEED = 1.4;    // raiders heading back to the gate move this much faster
+  W.RULES = 3;           // goes on every leaderboard score: raise it when balance changes, so scores from different rules can be told apart
+  W.SCORES_URL = 'https://last-barrel-scores.rpanachi.workers.dev'; // the world leaderboard (the Cloudflare Worker in worker/); empty = scores stay in this browser
 
   W.DMG_TYPES = { bullet: 'Bullets', blast: 'Blast', toxic: 'Toxic', pierce: 'Piercing', fire: 'Fire', shock: 'Shock' };
 

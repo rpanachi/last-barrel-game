@@ -1,0 +1,28 @@
+// The world leaderboard for Last Barrel. Run these from this folder.
+//
+//   Try it on this computer (the game served from localhost talks to this one, never to the real board):
+//     npx wrangler d1 migrations apply last-barrel-scores --local
+//     npx wrangler dev --port 8787
+//
+//   Put it on Cloudflare (after `npx wrangler login`):
+//     npx wrangler d1 migrations apply last-barrel-scores --remote
+//     npx wrangler deploy
+//
+//   Take a score off the board:
+//     npx wrangler d1 execute last-barrel-scores --remote --command "DELETE FROM scores WHERE name = '...'"
+{
+  "name": "last-barrel-scores",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    // the pages that may read and enter scores, comma-separated
+    "ORIGINS": "https://last-barrel.rpanachi.com"
+  },
+  // SALT (used to hash sender addresses for the flood cap) is a secret, not a var: `npx wrangler secret put SALT`
+  "d1_databases": [
+    { "binding": "DB", "database_name": "last-barrel-scores", "database_id": "2b149fe3-0206-4d31-817d-423f1d7c72d6", "migrations_dir": "migrations" }
+  ]
+}
